@@ -1,0 +1,623 @@
+import {
+	getNotificationPrefs,
+	getVapidConfig,
+	handleScheduledDeadlines,
+	isVapidConfigured,
+	mapPrefsRow,
+	notifyNewAssignments,
+	sendPushToAll,
+} from "./push";
+import type {
+	AssignmentRow,
+	CalculatorCourse,
+	CourseItem,
+	Env,
+	GradeRow,
+	HWSystem,
+	IncomingAssignment,
+	NotificationPrefsRow,
+	PendingActionKind,
+	PendingActionRow,
+	SyncLogRow,
+} from "./types";
+import {
+	ALLOWED_SYSTEMS,
+	readJsonBodyWithLimit,
+	readOptionalJsonBodyWithLimit,
+	ValidationError,
+	validateAckPayload,
+	validateActionPayload,
+	validatePushPrefsPayload,
+	validatePushTestPayload,
+	validateSubscribePayload,
+	validateSyncPayload,
+	validateUnsubscribePayload,
+} from "./validation";
+
+const CORS_HEADERS: Record<string, string> = {
+	"Access-Control-Allow-Origin": "*",
+	"Access-Control-Allow-Headers": "Authorization, Content-Type",
+	"Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+	"Access-Control-Max-Age": "86400",
+};
+
+const API_HEADERS: Record<string, string> = {
+	...CORS_HEADERS,
+	"Cache-Control": "no-store",
+	"Content-Type": "application/json; charset=utf-8",
+};
+
+function jsonResponse(body: unknown, status = 200): Response {
+	return new Response(JSON.stringify(body), {
+		status,
+		headers: API_HEADERS,
+	});
+}
+
+function errorResponse(message: string, status = 400): Response {
+	return jsonResponse({ok: false, error: message}, status);
+}
+
+async function constantTimeTokenMatch(provided: string, expected: string): Promise<boolean> {
+	const encoder = new TextEncoder();
+	const [hashA, hashB] = await Promise.all([
+		crypto.subtle.digest("SHA-256", encoder.encode(provided)),
+		crypto.subtle.digest("SHA-256", encoder.encode(expected)),
+	]);
+	const bytesA = new Uint8Array(hashA);
+	const bytesB = new Uint8Array(hashB);
+	let diff = 0;
+	for (let i = 0; i < bytesA.length; i++) {
+		diff |= bytesA[i] ^ bytesB[i];
+	}
+	return diff === 0;
+}
+
+async function isAuthorized(request: Request, env: Env): Promise<boolean> {
+	const expected = env.SYNC_TOKEN;
+	if (typeof expected !== "string" || expected.length === 0) {
+		return false;
+	}
+	const authHeader = request.headers.get("Authorization");
+	if (!authHeader) return false;
+	const match = /^Bearer\s+(.+)$/i.exec(authHeader);
+	if (!match) return false;
+	const provided = match[1].trim();
+	if (provided.length === 0) return false;
+	return constantTimeTokenMatch(provided, expected);
+}
+
+function mapAssignmentRow(row: AssignmentRow) {
+	return {
+		uid: row.uid,
+		sys: row.sys,
+		eventId: row.event_id,
+		title: row.title,
+		description: row.description,
+		course: row.course,
+		courseNum: row.course_num,
+		dueAt: row.due_at,
+		done: Boolean(row.done),
+		pinned: Boolean(row.pinned),
+		url: row.url,
+		firstSeen: row.first_seen,
+		updatedAt: row.updated_at,
+	};
+}
+
+function mapGradeRow(row: GradeRow): CalculatorCourse {
+	const isBinary = Boolean(row.is_binary);
+	return {
+		id: row.id,
+		num: row.num,
+		name: row.name,
+		points: row.points,
+		binary: isBinary,
+		grade: isBinary ? row.grade : Number(row.grade),
+		year: row.year,
+		semester: row.semester,
+		perm_ignored: Boolean(row.perm_ignored),
+		selected: Boolean(row.selected),
+	};
+}
+
+async function handleSync(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
+	const rawBody = await readJsonBodyWithLimit(request);
+	const payload = validateSyncPayload(rawBody);
+
+	// Pre-read existing UIDs, max updated_at, and push eligibility atomically before sync writes
+	const preRead = await env.DB.batch([
+		env.DB.prepare("SELECT COALESCE(MAX(updated_at), 0) AS max_ts FROM assignments"),
+		env.DB.prepare("SELECT uid FROM assignments"),
+		env.DB.prepare("SELECT notify_new FROM notification_prefs WHERE id = 1"),
+		env.DB.prepare("SELECT COUNT(*) AS cnt FROM push_subscriptions"),
+	]);
+
+	const maxTs = Number((preRead[0].results?.[0] as {max_ts: number} | undefined)?.max_ts ?? 0);
+	const existingUids = new Set(((preRead[1].results ?? []) as Array<{uid: string}>).map((r) => r.uid));
+	const notifyNewEnabled = Boolean((preRead[2].results?.[0] as {notify_new: number} | undefined)?.notify_new ?? 1);
+	const pushSubCount = Number((preRead[3].results?.[0] as {cnt: number} | undefined)?.cnt ?? 0);
+
+	// Ensure syncedAt is strictly greater than any existing updated_at for fallback range deletes
+	const syncedAt = Math.max(Date.now(), maxTs + 1);
+
+	const stmts: D1PreparedStatement[] = [];
+	const okSystems = new Set<HWSystem>();
+	for (const sys of ALLOWED_SYSTEMS as ReadonlySet<HWSystem>) {
+		if (payload.sources[sys]?.ok === true) {
+			okSystems.add(sys);
+		}
+	}
+
+	const uidsBySys = new Map<HWSystem, string[]>();
+	for (const sys of okSystems) {
+		uidsBySys.set(sys, []);
+	}
+
+	const upsertAssignmentSql = `
+		INSERT INTO assignments (
+			uid, sys, event_id, title, description, course, course_num,
+			due_at, done, pinned, url, first_seen, updated_at
+		) VALUES (
+			?1, ?2, ?3, ?4, ?5, ?6, ?7,
+			?8,
+			COALESCE((SELECT CASE action WHEN 'done' THEN 1 WHEN 'undone' THEN 0 END FROM pending_actions WHERE uid = ?1 AND kind = 'done' ORDER BY id DESC LIMIT 1), ?9),
+			COALESCE((SELECT CASE action WHEN 'pin' THEN 1 WHEN 'unpin' THEN 0 END FROM pending_actions WHERE uid = ?1 AND kind = 'pin' ORDER BY id DESC LIMIT 1), ?10),
+			?11, ?12, ?12
+		)
+		ON CONFLICT(uid) DO UPDATE SET
+			sys = excluded.sys,
+			event_id = excluded.event_id,
+			title = excluded.title,
+			description = excluded.description,
+			course = excluded.course,
+			course_num = excluded.course_num,
+			due_at = excluded.due_at,
+			done = COALESCE((SELECT CASE action WHEN 'done' THEN 1 WHEN 'undone' THEN 0 END FROM pending_actions WHERE uid = excluded.uid AND kind = 'done' ORDER BY id DESC LIMIT 1), excluded.done),
+			pinned = COALESCE((SELECT CASE action WHEN 'pin' THEN 1 WHEN 'unpin' THEN 0 END FROM pending_actions WHERE uid = excluded.uid AND kind = 'pin' ORDER BY id DESC LIMIT 1), excluded.pinned),
+			url = excluded.url,
+			updated_at = excluded.updated_at
+	`;
+
+	let syncedAssignmentsCount = 0;
+	const newOpenCandidates: IncomingAssignment[] = [];
+	const canNotifyNew = existingUids.size > 0 && notifyNewEnabled && pushSubCount > 0 && isVapidConfigured(env);
+
+	for (const item of payload.assignments) {
+		if (!okSystems.has(item.sys)) {
+			// Sources with ok:false or absent leave existing rows untouched
+			continue;
+		}
+		syncedAssignmentsCount++;
+		uidsBySys.get(item.sys)!.push(item.uid);
+
+		if (
+			canNotifyNew &&
+			!item.done &&
+			!existingUids.has(item.uid) &&
+			(item.dueAt === null || item.dueAt > syncedAt)
+		) {
+			newOpenCandidates.push(item);
+		}
+
+		stmts.push(
+			env.DB.prepare(upsertAssignmentSql).bind(
+				item.uid,
+				item.sys,
+				item.eventId,
+				item.title,
+				item.description,
+				item.course,
+				item.courseNum,
+				item.dueAt,
+				item.done ? 1 : 0,
+				item.pinned ? 1 : 0,
+				item.url,
+				syncedAt
+			)
+		);
+	}
+
+	// Delete rows of ok:true sources missing from payload (respect D1 100-param limit)
+	for (const [sys, uids] of uidsBySys.entries()) {
+		if (uids.length === 0) {
+			stmts.push(env.DB.prepare("DELETE FROM assignments WHERE sys = ?").bind(sys));
+		} else if (uids.length <= 80) {
+			const placeholders = uids.map(() => "?").join(",");
+			stmts.push(
+				env.DB.prepare(`DELETE FROM assignments WHERE sys = ? AND uid NOT IN (${placeholders})`).bind(sys, ...uids)
+			);
+		} else {
+			stmts.push(env.DB.prepare("DELETE FROM assignments WHERE sys = ? AND updated_at < ?").bind(sys, syncedAt));
+		}
+	}
+
+	const upsertCourseSql = `
+		INSERT INTO courses (num, name, updated_at) VALUES (?, ?, ?)
+		ON CONFLICT(num) DO UPDATE SET name = excluded.name, updated_at = excluded.updated_at
+	`;
+	for (const course of payload.courses) {
+		stmts.push(env.DB.prepare(upsertCourseSql).bind(course.num, course.name, syncedAt));
+	}
+
+	if (payload.grades !== undefined) {
+		stmts.push(env.DB.prepare("DELETE FROM grades"));
+		// 11 columns per row -> batch 8 rows per INSERT (88 params < 100 D1 param limit)
+		const chunkSize = 8;
+		for (let i = 0; i < payload.grades.length; i += chunkSize) {
+			const chunk = payload.grades.slice(i, i + chunkSize);
+			const placeholders = chunk.map(() => "(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)").join(",");
+			const params: unknown[] = [];
+			for (let j = 0; j < chunk.length; j++) {
+				const g = chunk[j];
+				params.push(
+					g.id,
+					g.num,
+					g.name,
+					g.points,
+					g.binary ? 1 : 0,
+					String(g.grade),
+					g.year,
+					g.semester,
+					g.perm_ignored ? 1 : 0,
+					g.selected ? 1 : 0,
+					i + j
+				);
+			}
+			stmts.push(
+				env.DB.prepare(
+					`INSERT INTO grades (id, num, name, points, is_binary, grade, year, semester, perm_ignored, selected, sort_order) VALUES ${placeholders}`
+				).bind(...params)
+			);
+		}
+	}
+
+	const logCounts = {
+		assignments: syncedAssignmentsCount,
+		courses: payload.courses.length,
+		grades: payload.grades !== undefined ? payload.grades.length : null,
+	};
+	stmts.push(
+		env.DB.prepare(
+			"INSERT INTO sync_log (synced_at, client_json, sources_json, counts_json) VALUES (?, ?, ?, ?)"
+		).bind(syncedAt, JSON.stringify(payload.client), JSON.stringify(payload.sources), JSON.stringify(logCounts))
+	);
+	stmts.push(
+		env.DB.prepare("DELETE FROM sync_log WHERE id NOT IN (SELECT id FROM sync_log ORDER BY id DESC LIMIT 200)")
+	);
+
+	// Read post-sync counts and pending actions atomically in the same batch
+	const assignCountIdx = stmts.length;
+	stmts.push(env.DB.prepare("SELECT COUNT(*) AS cnt FROM assignments"));
+	const gradeCountIdx = stmts.length;
+	stmts.push(env.DB.prepare("SELECT COUNT(*) AS cnt FROM grades"));
+	const courseCountIdx = stmts.length;
+	stmts.push(env.DB.prepare("SELECT COUNT(*) AS cnt FROM courses"));
+	const pendingIdx = stmts.length;
+	stmts.push(env.DB.prepare("SELECT id, uid, action, created_at FROM pending_actions ORDER BY id ASC"));
+
+	const results = await env.DB.batch(stmts);
+	const assignmentsCount = Number((results[assignCountIdx].results[0] as {cnt: number} | undefined)?.cnt ?? 0);
+	const gradesCount = Number((results[gradeCountIdx].results[0] as {cnt: number} | undefined)?.cnt ?? 0);
+	const coursesCount = Number((results[courseCountIdx].results[0] as {cnt: number} | undefined)?.cnt ?? 0);
+	const pendingRows = (results[pendingIdx].results ?? []) as PendingActionRow[];
+
+	if (newOpenCandidates.length > 0) {
+		ctx.waitUntil(
+			notifyNewAssignments(env, newOpenCandidates, syncedAt).catch((err) => {
+				console.error("Push notify new assignments error:", err);
+			})
+		);
+	}
+
+	return jsonResponse({
+		ok: true,
+		syncedAt,
+		counts: {
+			assignments: assignmentsCount,
+			grades: gradesCount,
+			courses: coursesCount,
+		},
+		pendingActions: pendingRows.map((p) => ({
+			id: p.id,
+			uid: p.uid,
+			action: p.action,
+			createdAt: p.created_at,
+		})),
+	});
+}
+
+async function handleActionsAck(request: Request, env: Env): Promise<Response> {
+	const rawBody = await readJsonBodyWithLimit(request);
+	const ids = validateAckPayload(rawBody);
+	if (ids.length === 0) {
+		return jsonResponse({ok: true, deleted: 0});
+	}
+
+	const stmts: D1PreparedStatement[] = [];
+	const chunkSize = 90;
+	for (let i = 0; i < ids.length; i += chunkSize) {
+		const chunk = ids.slice(i, i + chunkSize);
+		const placeholders = chunk.map(() => "?").join(",");
+		stmts.push(env.DB.prepare(`DELETE FROM pending_actions WHERE id IN (${placeholders})`).bind(...chunk));
+	}
+
+	const results = await env.DB.batch(stmts);
+	let deleted = 0;
+	for (const res of results) {
+		deleted += res.meta.changes ?? 0;
+	}
+	return jsonResponse({ok: true, deleted});
+}
+
+async function handleDashboard(env: Env): Promise<Response> {
+	const results = await env.DB.batch([
+		env.DB.prepare(
+			"SELECT uid, sys, event_id, title, description, course, course_num, due_at, done, pinned, url, first_seen, updated_at FROM assignments ORDER BY due_at IS NULL ASC, due_at ASC, title ASC"
+		),
+		env.DB.prepare("SELECT num, name FROM courses ORDER BY num ASC"),
+		env.DB.prepare(
+			"SELECT id, num, name, points, is_binary, grade, year, semester, perm_ignored, selected FROM grades ORDER BY sort_order ASC, year DESC"
+		),
+		env.DB.prepare("SELECT synced_at, client_json, sources_json FROM sync_log ORDER BY id DESC LIMIT 1"),
+		env.DB.prepare("SELECT COUNT(*) AS cnt FROM pending_actions"),
+	]);
+
+	const assignmentRows = (results[0].results ?? []) as AssignmentRow[];
+	const courseRows = (results[1].results ?? []) as CourseItem[];
+	const gradeRows = (results[2].results ?? []) as GradeRow[];
+	const syncLogRow = (results[3].results?.[0] as SyncLogRow | undefined) ?? null;
+	const pendingCount = Number((results[4].results?.[0] as {cnt: number} | undefined)?.cnt ?? 0);
+
+	return jsonResponse({
+		ok: true,
+		serverTime: Date.now(),
+		assignments: assignmentRows.map(mapAssignmentRow),
+		courses: courseRows,
+		grades: gradeRows.map(mapGradeRow),
+		lastSync: syncLogRow
+			? {
+					at: syncLogRow.synced_at,
+					client: JSON.parse(syncLogRow.client_json),
+					sources: JSON.parse(syncLogRow.sources_json),
+				}
+			: null,
+		pendingActionCount: pendingCount,
+	});
+}
+
+async function handleAssignmentAction(request: Request, env: Env): Promise<Response> {
+	const rawBody = await readJsonBodyWithLimit(request);
+	const {uid, action} = validateActionPayload(rawBody);
+
+	const existing = await env.DB.prepare("SELECT uid FROM assignments WHERE uid = ?").bind(uid).first<{uid: string}>();
+	if (!existing) {
+		return errorResponse("assignment not found", 404);
+	}
+
+	const now = Date.now();
+	const kind: PendingActionKind = action === "done" || action === "undone" ? "done" : "pin";
+	const updateCol = kind === "done" ? "done" : "pinned";
+	const updateVal = action === "done" || action === "pin" ? 1 : 0;
+
+	const results = await env.DB.batch([
+		env.DB.prepare(`UPDATE assignments SET ${updateCol} = ?, updated_at = ? WHERE uid = ?`).bind(updateVal, now, uid),
+		env.DB.prepare("DELETE FROM pending_actions WHERE uid = ? AND kind = ?").bind(uid, kind),
+		env.DB.prepare("INSERT INTO pending_actions (uid, kind, action, created_at) VALUES (?, ?, ?, ?)").bind(
+			uid,
+			kind,
+			action,
+			now
+		),
+		env.DB.prepare(
+			"SELECT uid, sys, event_id, title, description, course, course_num, due_at, done, pinned, url, first_seen, updated_at FROM assignments WHERE uid = ?"
+		).bind(uid),
+	]);
+
+	const updatedRow = results[3].results?.[0] as AssignmentRow | undefined;
+	if (!updatedRow) {
+		await env.DB.prepare("DELETE FROM pending_actions WHERE uid = ? AND kind = ?").bind(uid, kind).run();
+		return errorResponse("assignment not found", 404);
+	}
+
+	return jsonResponse({
+		ok: true,
+		assignment: mapAssignmentRow(updatedRow),
+	});
+}
+
+async function handlePushStatus(env: Env): Promise<Response> {
+	const vapid = getVapidConfig(env);
+	const [subRow, prefsRow] = await env.DB.batch([
+		env.DB.prepare("SELECT COUNT(*) AS cnt FROM push_subscriptions"),
+		env.DB.prepare(
+			"SELECT id, notify_new, notify_24h, notify_3h, notify_1h, updated_at FROM notification_prefs WHERE id = 1"
+		),
+	]);
+	const subscriptionCount = Number((subRow.results?.[0] as {cnt: number} | undefined)?.cnt ?? 0);
+	const prefs = mapPrefsRow(prefsRow.results?.[0] as NotificationPrefsRow | undefined);
+
+	return jsonResponse({
+		ok: true,
+		configured: vapid !== null,
+		vapidPublicKey: vapid ? vapid.publicKey : null,
+		subscriptionCount,
+		prefs,
+	});
+}
+
+async function handlePushSubscribe(request: Request, env: Env): Promise<Response> {
+	const rawBody = await readJsonBodyWithLimit(request);
+	const {endpoint, p256dh, auth, userAgent} = validateSubscribePayload(rawBody);
+	const now = Date.now();
+
+	const results = await env.DB.batch([
+		env.DB.prepare(
+			`INSERT INTO push_subscriptions (endpoint, p256dh, auth, user_agent, created_at, updated_at)
+			 VALUES (?, ?, ?, ?, ?, ?)
+			 ON CONFLICT(endpoint) DO UPDATE SET
+				p256dh = excluded.p256dh,
+				auth = excluded.auth,
+				user_agent = excluded.user_agent,
+				updated_at = excluded.updated_at`
+		).bind(endpoint, p256dh, auth, userAgent, now, now),
+		env.DB.prepare("SELECT COUNT(*) AS cnt FROM push_subscriptions"),
+	]);
+
+	const subscriptionCount = Number((results[1].results?.[0] as {cnt: number} | undefined)?.cnt ?? 0);
+	return jsonResponse({ok: true, subscriptionCount});
+}
+
+async function handlePushUnsubscribe(request: Request, env: Env): Promise<Response> {
+	const rawBody = await readJsonBodyWithLimit(request);
+	const {endpoint} = validateUnsubscribePayload(rawBody);
+
+	const results = await env.DB.batch([
+		env.DB.prepare("DELETE FROM push_subscriptions WHERE endpoint = ?").bind(endpoint),
+		env.DB.prepare("SELECT COUNT(*) AS cnt FROM push_subscriptions"),
+	]);
+
+	const subscriptionCount = Number((results[1].results?.[0] as {cnt: number} | undefined)?.cnt ?? 0);
+	return jsonResponse({ok: true, subscriptionCount});
+}
+
+async function handlePushPrefs(request: Request, env: Env): Promise<Response> {
+	const rawBody = await readJsonBodyWithLimit(request);
+	const updates = validatePushPrefsPayload(rawBody);
+	const current = await getNotificationPrefs(env.DB);
+	const next = {
+		notifyNew: updates.notifyNew ?? current.notifyNew,
+		notify24h: updates.notify24h ?? current.notify24h,
+		notify3h: updates.notify3h ?? current.notify3h,
+		notify1h: updates.notify1h ?? current.notify1h,
+	};
+	const now = Date.now();
+
+	await env.DB.prepare(
+		`INSERT INTO notification_prefs (id, notify_new, notify_24h, notify_3h, notify_1h, updated_at)
+		 VALUES (1, ?, ?, ?, ?, ?)
+		 ON CONFLICT(id) DO UPDATE SET
+			notify_new = excluded.notify_new,
+			notify_24h = excluded.notify_24h,
+			notify_3h = excluded.notify_3h,
+			notify_1h = excluded.notify_1h,
+			updated_at = excluded.updated_at`
+	)
+		.bind(next.notifyNew ? 1 : 0, next.notify24h ? 1 : 0, next.notify3h ? 1 : 0, next.notify1h ? 1 : 0, now)
+		.run();
+
+	return jsonResponse({ok: true, prefs: next});
+}
+
+async function handlePushTest(request: Request, env: Env): Promise<Response> {
+	const rawBody = await readOptionalJsonBodyWithLimit(request);
+	const {endpoint} = validatePushTestPayload(rawBody);
+
+	if (!isVapidConfigured(env)) {
+		return errorResponse("VAPID keys are not configured", 400);
+	}
+
+	const badgeRow = await env.DB.prepare("SELECT COUNT(*) AS cnt FROM assignments WHERE done = 0").first<{
+		cnt: number;
+	}>();
+	const badgeCount = Number(badgeRow?.cnt ?? 0);
+
+	const res = await sendPushToAll(
+		env,
+		{
+			title: "Technion++ Cloud",
+			body: "ההתראות פעילות במכשיר זה! 🎉",
+			tag: "tpp-test",
+			url: "/",
+			badgeCount,
+			urgency: "normal",
+		},
+		endpoint
+	);
+
+	return jsonResponse({
+		ok: true,
+		sent: res.sent,
+		failed: res.failed,
+		removed: res.removed,
+		errors: res.errors,
+	});
+}
+
+export default {
+	async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
+		const url = new URL(request.url);
+		const path = url.pathname;
+
+		if (!path.startsWith("/api/")) {
+			return env.ASSETS.fetch(request);
+		}
+
+		if (request.method === "OPTIONS") {
+			return new Response(null, {
+				status: 204,
+				headers: {
+					...CORS_HEADERS,
+					"Cache-Control": "no-store",
+				},
+			});
+		}
+
+		if (request.method === "GET" && path === "/api/health") {
+			return jsonResponse({
+				ok: true,
+				service: "technion-plus-cloud",
+				schema: 1,
+			});
+		}
+
+		if (!(await isAuthorized(request, env))) {
+			return errorResponse("unauthorized", 401);
+		}
+
+		try {
+			if (request.method === "POST" && path === "/api/sync") {
+				return await handleSync(request, env, ctx);
+			}
+			if (request.method === "POST" && path === "/api/actions/ack") {
+				return await handleActionsAck(request, env);
+			}
+			if (request.method === "GET" && path === "/api/dashboard") {
+				return await handleDashboard(env);
+			}
+			if (request.method === "POST" && path === "/api/assignments/action") {
+				return await handleAssignmentAction(request, env);
+			}
+			if (request.method === "GET" && path === "/api/push/status") {
+				return await handlePushStatus(env);
+			}
+			if (request.method === "POST" && path === "/api/push/subscribe") {
+				return await handlePushSubscribe(request, env);
+			}
+			if (request.method === "POST" && path === "/api/push/unsubscribe") {
+				return await handlePushUnsubscribe(request, env);
+			}
+			if (request.method === "POST" && path === "/api/push/prefs") {
+				return await handlePushPrefs(request, env);
+			}
+			if (request.method === "POST" && path === "/api/push/test") {
+				return await handlePushTest(request, env);
+			}
+			return errorResponse("not found", 404);
+		} catch (err) {
+			if (err instanceof ValidationError) {
+				return errorResponse(err.message, err.status);
+			}
+			console.error("API error:", err);
+			return errorResponse("internal server error", 500);
+		}
+	},
+
+	async scheduled(_controller: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
+		ctx.waitUntil(
+			handleScheduledDeadlines(env).catch((err) => {
+				console.error("Scheduled deadline push error:", err);
+			})
+		);
+	},
+} satisfies ExportedHandler<Env>;

@@ -1,0 +1,24 @@
+{
+  "name": "technion-plus-cloud",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "db:migrate:local": "wrangler d1 migrations apply technion-plus-db --local",
+    "db:migrate:remote": "wrangler d1 migrations apply technion-plus-db --remote",
+    "typecheck": "tsc --noEmit",
+    "icons": "node scripts/make-icons.mjs",
+    "vapid:gen": "node scripts/gen-vapid.mjs"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^4.20250418.0",
+    "@resvg/resvg-js": "^2.6.2",
+    "typescript": "^5.8.3",
+    "wrangler": "^4.14.0"
+  },
+  "dependencies": {
+    "@block65/webcrypto-web-push": "^2.0.0"
+  }
+}
