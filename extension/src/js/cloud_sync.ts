@@ -213,6 +213,7 @@ async function gatherCloudPayload(): Promise<{
 	assignments: CloudAssignment[];
 	courses: {num: string; name: string}[];
 	grades?: CalculatorCourse[];
+	feeds?: CloudSyncFeeds;
 }> {
 	const data = (await chrome.storage.local.get({
 		quick_login: true,
@@ -232,6 +233,7 @@ async function gatherCloudPayload(): Promise<{
 		webwork_cal_courses: {},
 		user_agenda: {},
 		pinned_assignments: [],
+		cloud_autonomous_moodle: true,
 	})) as Pick<
 		StorageData,
 		| "quick_login"
@@ -251,6 +253,7 @@ async function gatherCloudPayload(): Promise<{
 		| "webwork_cal_courses"
 		| "user_agenda"
 		| "pinned_assignments"
+		| "cloud_autonomous_moodle"
 	>;
 	const rawGrades = await chrome.storage.local.get(["grades"]);
 
@@ -374,6 +377,7 @@ async function gatherCloudPayload(): Promise<{
 		assignments: CloudAssignment[];
 		courses: {num: string; name: string}[];
 		grades?: CalculatorCourse[];
+		feeds?: CloudSyncFeeds;
 	} = {
 		sources,
 		assignments,
@@ -381,6 +385,16 @@ async function gatherCloudPayload(): Promise<{
 	};
 	if (Array.isArray(rawGrades.grades)) {
 		result.grades = rawGrades.grades as CalculatorCourse[];
+	}
+	if (data.cloud_autonomous_moodle === false) {
+		result.feeds = {moodle: null};
+	} else if (moodleEnabled && data.moodle_cal_prop && data.moodle_cal_prop !== "0") {
+		result.feeds = {
+			moodle: {
+				calProp: data.moodle_cal_prop,
+				filterToggles: data.filter_toggles,
+			},
+		};
 	}
 	return result;
 }
@@ -471,6 +485,7 @@ async function runCloudSync(reason: string): Promise<CloudSyncStatus> {
 			assignments: CloudAssignment[];
 			courses: {num: string; name: string}[];
 			grades?: CalculatorCourse[];
+			feeds?: CloudSyncFeeds;
 		} = {
 			schema: 1,
 			client: {
@@ -484,6 +499,9 @@ async function runCloudSync(reason: string): Promise<CloudSyncStatus> {
 		};
 		if (gathered.grades !== undefined) {
 			payload.grades = gathered.grades;
+		}
+		if (gathered.feeds !== undefined) {
+			payload.feeds = gathered.feeds;
 		}
 
 		const res = await fetchWithTimeout(

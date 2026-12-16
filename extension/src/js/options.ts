@@ -189,6 +189,7 @@ async function saveData() {
 		customName = (document.getElementById("custom_name") as HTMLInputElement).value,
 		customLink = (document.getElementById("custom_link") as HTMLInputElement).value,
 		cloudSyncEnabled = (document.getElementById("cloud_sync_enabled") as HTMLInputElement).checked,
+		cloudAutonomousMoodle = (document.getElementById("cloud_autonomous_moodle") as HTMLInputElement).checked,
 		cloudSyncUrlEl = document.getElementById("cloud_sync_url") as HTMLInputElement,
 		cloudSyncUrl = cloudSyncUrlEl.value.trim().replace(/\/+$/, ""),
 		cloudSyncToken = (document.getElementById("cloud_sync_token") as HTMLInputElement).value.trim(),
@@ -229,6 +230,7 @@ async function saveData() {
 		custom_name: customName,
 		custom_link: customLink,
 		cloud_sync_enabled: cloudSyncEnabled,
+		cloud_autonomous_moodle: cloudAutonomousMoodle,
 		cloud_sync_url: cloudSyncUrl,
 		cloud_sync_token: cloudSyncToken,
 	});
@@ -273,6 +275,7 @@ async function loadData() {
 		custom_name: "",
 		custom_link: "",
 		cloud_sync_enabled: false,
+		cloud_autonomous_moodle: true,
 		cloud_sync_url: "",
 		cloud_sync_token: "",
 		cloud_sync_last: null,
@@ -304,6 +307,8 @@ async function loadData() {
 	(document.getElementById("custom_name") as HTMLInputElement).value = storageData.custom_name;
 	(document.getElementById("custom_link") as HTMLInputElement).value = storageData.custom_link;
 	(document.getElementById("cloud_sync_enabled") as HTMLInputElement).checked = storageData.cloud_sync_enabled;
+	(document.getElementById("cloud_autonomous_moodle") as HTMLInputElement).checked =
+		storageData.cloud_autonomous_moodle;
 	(document.getElementById("cloud_sync_url") as HTMLInputElement).value = storageData.cloud_sync_url;
 	(document.getElementById("cloud_sync_token") as HTMLInputElement).value = storageData.cloud_sync_token;
 	updateDashboardLink(storageData.cloud_sync_url);
@@ -394,6 +399,7 @@ async function setupPage() {
 	const cloudUrlInput = document.getElementById("cloud_sync_url") as HTMLInputElement;
 	const cloudTokenInput = document.getElementById("cloud_sync_token") as HTMLInputElement;
 	const cloudEnabledInput = document.getElementById("cloud_sync_enabled") as HTMLInputElement;
+	const cloudAutonomousMoodleInput = document.getElementById("cloud_autonomous_moodle") as HTMLInputElement;
 	const cloudToggleTokenBtn = document.getElementById("cloud_sync_toggle_token") as HTMLButtonElement;
 	const cloudTestBtn = document.getElementById("cloud_sync_test") as HTMLButtonElement;
 	const cloudSyncNowBtn = document.getElementById("cloud_sync_now") as HTMLButtonElement;
@@ -507,6 +513,7 @@ async function setupPage() {
 		try {
 			await chrome.storage.local.set({
 				cloud_sync_enabled: true,
+				cloud_autonomous_moodle: cloudAutonomousMoodleInput.checked,
 				cloud_sync_url: norm.url,
 				cloud_sync_token: token,
 			});

@@ -97,6 +97,19 @@ type StorageData = {
 	cloud_sync_token: string;
 	cloud_sync_last: CloudSyncStatus | null;
 	cloud_sync_lock: number;
+	cloud_autonomous_moodle: boolean;
+};
+
+type CloudSyncFeeds = {
+	moodle?: {
+		calProp: string;
+		filterToggles: {
+			appeals: boolean;
+			zooms: boolean;
+			attendance: boolean;
+			reserveDuty: boolean;
+		};
+	} | null;
 };
 
 type CloudSourceStatus = {
