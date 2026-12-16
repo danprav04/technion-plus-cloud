@@ -153,3 +153,10 @@ Notifications fire automatically on:
   - `feeds.moodle = null` — deletes the stored encrypted feed immediately.
 - `POST /api/sync/cloud` (Bearer or CSRF-checked session cookie; 60s cooldown unless `{"force":true}`) and the 30-minute Cron Trigger decrypt `calProp`, fetch `moodle26.technion.ac.il/calendar/export_execute.php?...` directly from Cloudflare, upsert Moodle assignments while preserving existing `done`/`pinned` and pending actions, leave other sources (e.g. WeBWorK) untouched, and fire Web Push alerts for new assignments.
 - `GET /api/dashboard` includes read-only `cloudSync: { moodleConfigured, lastRunAt, lastOk, lastError, lastCount }` (never exposing tokens or ciphertext).
+
+## On-Demand Remote Grades Pull (`/api/grades/request-sync` & `/api/commands/complete`)
+
+- `POST /api/grades/request-sync` (Bearer or CSRF-checked session cookie): queues `command = "sync_grades"` in `remote_commands` (`status = "pending"`).
+- `GET /api/dashboard` includes `gradesSyncRequest: { requestedAt, status, completedAt, result } | null`.
+- `POST /api/sync` returns `remoteCommands: [{ command: "sync_grades", requestedAt }]` alongside `pendingActions`.
+- On seeing `"sync_grades"`, the extension runs an on-demand read-only pull from `grades.technion.ac.il` + SAP OData (`Points` + `SmRelations` overlap detection), reports `{ command: "sync_grades", ok, gradedCourses, added, updated, error }` to `POST /api/commands/complete`, and immediately pushes the updated `grades` array back to `POST /api/sync`.

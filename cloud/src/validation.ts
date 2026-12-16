@@ -2,12 +2,14 @@ import {DEFAULT_FILTER_TOGGLES, isValidCalProp} from "./feeds";
 import type {
 	CalculatorCourse,
 	ClientInfo,
+	CommandCompletePayload,
 	CourseItem,
 	HWSystem,
 	IncomingAssignment,
 	MoodleFeedInput,
 	MoodleFilterToggles,
 	PendingActionType,
+	RemoteCommandName,
 	SourcesMap,
 	SourceStatus,
 	SyncPayload,
@@ -16,6 +18,7 @@ import type {
 export const MAX_BODY_BYTES = 1_048_576; // 1 MB
 export const ALLOWED_SYSTEMS: ReadonlySet<string> = new Set<HWSystem>(["moodle", "cs", "webwork", "ua"]);
 export const ALLOWED_ACTIONS: ReadonlySet<string> = new Set<PendingActionType>(["done", "undone", "pin", "unpin"]);
+export const ALLOWED_COMMANDS: ReadonlySet<string> = new Set<RemoteCommandName>(["sync_grades"]);
 
 const LIMITS = {
 	maxAssignments: 5000,
@@ -569,4 +572,38 @@ export function validateCloudSyncPayload(raw: unknown): {force: boolean} {
 		throw new ValidationError("force must be a boolean");
 	}
 	return {force: Boolean(raw.force)};
+}
+
+function optionalNonNegativeInt(val: unknown, fieldName: string): number | undefined {
+	if (val === undefined || val === null) return undefined;
+	if (typeof val !== "number" || !Number.isFinite(val) || !Number.isInteger(val) || val < 0) {
+		throw new ValidationError(`${fieldName} must be a non-negative integer`);
+	}
+	return val;
+}
+
+export function validateCommandCompletePayload(raw: unknown): CommandCompletePayload {
+	if (!isPlainObject(raw)) {
+		throw new ValidationError("body must be a JSON object");
+	}
+	if (typeof raw.command !== "string" || !ALLOWED_COMMANDS.has(raw.command)) {
+		throw new ValidationError("command must be one of: sync_grades");
+	}
+	if (typeof raw.ok !== "boolean") {
+		throw new ValidationError("ok must be a boolean");
+	}
+
+	const gradedCourses = optionalNonNegativeInt(raw.gradedCourses, "gradedCourses");
+	const added = optionalNonNegativeInt(raw.added, "added");
+	const updated = optionalNonNegativeInt(raw.updated, "updated");
+	const error = optionalClampedString(raw.error, LIMITS.errorStr, "error");
+
+	return {
+		command: raw.command as RemoteCommandName,
+		ok: raw.ok,
+		...(gradedCourses !== undefined ? {gradedCourses} : {}),
+		...(added !== undefined ? {added} : {}),
+		...(updated !== undefined ? {updated} : {}),
+		error,
+	};
 }

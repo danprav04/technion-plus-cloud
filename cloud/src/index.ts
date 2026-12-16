@@ -15,11 +15,14 @@ import type {
 	CourseItem,
 	Env,
 	GradeRow,
+	GradesSyncRequestSummary,
 	HWSystem,
 	IncomingAssignment,
 	NotificationPrefsRow,
 	PendingActionKind,
 	PendingActionRow,
+	RemoteCommandItem,
+	RemoteCommandRow,
 	SyncLogRow,
 } from "./types";
 import {
@@ -30,6 +33,7 @@ import {
 	validateAckPayload,
 	validateActionPayload,
 	validateCloudSyncPayload,
+	validateCommandCompletePayload,
 	validatePushPrefsPayload,
 	validatePushTestPayload,
 	validateSubscribePayload,
@@ -207,6 +211,27 @@ function mapGradeRow(row: GradeRow): CalculatorCourse {
 	};
 }
 
+function mapGradesSyncSummary(row: RemoteCommandRow | null | undefined): GradesSyncRequestSummary | null {
+	if (!row) return null;
+	let result: GradesSyncRequestSummary["result"] = null;
+	if (row.result_json) {
+		try {
+			const parsed = JSON.parse(row.result_json);
+			if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+				result = parsed as GradesSyncRequestSummary["result"];
+			}
+		} catch {
+			result = null;
+		}
+	}
+	return {
+		requestedAt: row.requested_at,
+		status: row.status,
+		completedAt: row.completed_at ?? null,
+		result,
+	};
+}
+
 async function handleSync(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
 	const rawBody = await readJsonBodyWithLimit(request);
 	const payload = validateSyncPayload(rawBody);
@@ -381,12 +406,23 @@ async function handleSync(request: Request, env: Env, ctx: ExecutionContext): Pr
 	stmts.push(env.DB.prepare("SELECT COUNT(*) AS cnt FROM courses"));
 	const pendingIdx = stmts.length;
 	stmts.push(env.DB.prepare("SELECT id, uid, action, created_at FROM pending_actions ORDER BY id ASC"));
+	const remoteCommandsIdx = stmts.length;
+	stmts.push(
+		env.DB.prepare("SELECT command, requested_at FROM remote_commands WHERE status = 'pending' ORDER BY requested_at ASC")
+	);
 
 	const results = await env.DB.batch(stmts);
 	const assignmentsCount = Number((results[assignCountIdx].results[0] as {cnt: number} | undefined)?.cnt ?? 0);
 	const gradesCount = Number((results[gradeCountIdx].results[0] as {cnt: number} | undefined)?.cnt ?? 0);
 	const coursesCount = Number((results[courseCountIdx].results[0] as {cnt: number} | undefined)?.cnt ?? 0);
 	const pendingRows = (results[pendingIdx].results ?? []) as PendingActionRow[];
+	const remoteCommandRows = (results[remoteCommandsIdx].results ?? []) as Array<
+		Pick<RemoteCommandRow, "command" | "requested_at">
+	>;
+	const remoteCommands: RemoteCommandItem[] = remoteCommandRows.map((c) => ({
+		command: c.command,
+		requestedAt: c.requested_at,
+	}));
 
 	if (payload.feeds && Object.prototype.hasOwnProperty.call(payload.feeds, "moodle") && payload.feeds.moodle !== undefined) {
 		await storeMoodleFeed(env, payload.feeds.moodle);
@@ -414,6 +450,7 @@ async function handleSync(request: Request, env: Env, ctx: ExecutionContext): Pr
 			action: p.action,
 			createdAt: p.created_at,
 		})),
+		remoteCommands,
 	});
 }
 
@@ -454,6 +491,9 @@ async function handleDashboard(env: Env): Promise<Response> {
 		env.DB.prepare(
 			"SELECT source, enabled, last_run_at, last_ok, last_error, last_count FROM cloud_feeds WHERE source = 'moodle'"
 		),
+		env.DB.prepare(
+			"SELECT command, requested_at, status, completed_at, result_json FROM remote_commands WHERE command = 'sync_grades'"
+		),
 	]);
 
 	const assignmentRows = (results[0].results ?? []) as AssignmentRow[];
@@ -465,6 +505,7 @@ async function handleDashboard(env: Env): Promise<Response> {
 		CloudFeedRow,
 		"source" | "enabled" | "last_run_at" | "last_ok" | "last_error" | "last_count"
 	> | undefined) ?? null;
+	const gradesCmdRow = (results[6].results?.[0] as RemoteCommandRow | undefined) ?? null;
 
 	const hasEncryptionKey = Boolean(env.FEED_ENCRYPTION_KEY?.trim());
 	const cloudSync = {
@@ -490,6 +531,7 @@ async function handleDashboard(env: Env): Promise<Response> {
 			: null,
 		pendingActionCount: pendingCount,
 		cloudSync,
+		gradesSyncRequest: mapGradesSyncSummary(gradesCmdRow),
 	});
 }
 
@@ -498,6 +540,56 @@ async function handleCloudSync(request: Request, env: Env, ctx: ExecutionContext
 	const {force} = validateCloudSyncPayload(rawBody);
 	const result = await syncMoodleFromCloud(env, ctx, {force, cooldownMs: 60_000});
 	return jsonResponse(result);
+}
+
+async function handleGradesRequestSync(env: Env): Promise<Response> {
+	const now = Date.now();
+	await env.DB.prepare(
+		`INSERT INTO remote_commands (command, requested_at, status, completed_at, result_json)
+		 VALUES ('sync_grades', ?, 'pending', NULL, NULL)
+		 ON CONFLICT(command) DO UPDATE SET
+			requested_at = excluded.requested_at,
+			status = 'pending',
+			completed_at = NULL,
+			result_json = NULL`
+	)
+		.bind(now)
+		.run();
+
+	const summary: GradesSyncRequestSummary = {
+		requestedAt: now,
+		status: "pending",
+		completedAt: null,
+		result: null,
+	};
+	return jsonResponse({ok: true, gradesSyncRequest: summary});
+}
+
+async function handleCommandsComplete(request: Request, env: Env): Promise<Response> {
+	const rawBody = await readJsonBodyWithLimit(request);
+	const payload = validateCommandCompletePayload(rawBody);
+	const now = Date.now();
+	const status = payload.ok ? "done" : "error";
+	const resultJson = JSON.stringify({
+		gradedCourses: payload.gradedCourses,
+		added: payload.added,
+		updated: payload.updated,
+		error: payload.error ?? null,
+	});
+
+	await env.DB.prepare(
+		`INSERT INTO remote_commands (command, requested_at, status, completed_at, result_json)
+		 VALUES (?, ?, ?, ?, ?)
+		 ON CONFLICT(command) DO UPDATE SET
+			requested_at = COALESCE(remote_commands.requested_at, excluded.requested_at),
+			status = excluded.status,
+			completed_at = excluded.completed_at,
+			result_json = excluded.result_json`
+	)
+		.bind(payload.command, now, status, now, resultJson)
+		.run();
+
+	return jsonResponse({ok: true});
 }
 
 async function handleAssignmentAction(request: Request, env: Env): Promise<Response> {
@@ -731,6 +823,12 @@ export default {
 			}
 			if (request.method === "GET" && path === "/api/dashboard") {
 				return await handleDashboard(env);
+			}
+			if (request.method === "POST" && path === "/api/grades/request-sync") {
+				return await handleGradesRequestSync(env);
+			}
+			if (request.method === "POST" && path === "/api/commands/complete") {
+				return await handleCommandsComplete(request, env);
 			}
 			if (request.method === "POST" && path === "/api/assignments/action") {
 				return await handleAssignmentAction(request, env);

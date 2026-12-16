@@ -13,6 +13,7 @@ import {
 	ICONS,
 	logoutSession,
 	postAssignmentAction,
+	requestGradesSync,
 	requestPersistentStorage,
 	restoreTokenFromIdb,
 	sendTestPush,
@@ -62,6 +63,7 @@ const state = {
 	pushDeviceEndpoint: null,
 	pushBusy: false,
 	pushFeedback: null,
+	gradesSyncBusy: false,
 	pendingFocusUid: null,
 	isAuthenticatedSession: false,
 	sessionCookieEnsured: false,
@@ -861,6 +863,32 @@ async function handleTestPush() {
 	}
 }
 
+async function handleRequestGradesSync() {
+	if (state.gradesSyncBusy) return;
+	state.gradesSyncBusy = true;
+	renderCurrentView();
+	try {
+		const res = await requestGradesSync();
+		if (res?.gradesSyncRequest) {
+			if (!state.data) state.data = {assignments: [], courses: [], grades: []};
+			state.data.gradesSyncRequest = res.gradesSyncRequest;
+		}
+		showToast("בקשת משיכת ציונים נשלחה — התוסף בכרום ימשוך ויעדכן בסנכרון הבא");
+	} catch (err) {
+		if (err instanceof ApiError && err.status === 401) {
+			state.isAuthenticatedSession = false;
+			state.sessionCookieEnsured = false;
+			await clearToken();
+			showLoginView(err.message);
+			return;
+		}
+		showToast(err.message || "שליחת בקשת משיכת הציונים נכשלה");
+	} finally {
+		state.gradesSyncBusy = false;
+		renderCurrentView();
+	}
+}
+
 function promptSwUpdate(reg) {
 	if (state.swWaitingReg === reg) return;
 	state.swWaitingReg = reg;
@@ -1291,6 +1319,10 @@ function bindEvents() {
 	// Grades view events
 	const gradesView = document.getElementById("view-grades");
 	gradesView.addEventListener("click", (e) => {
+		if (e.target.closest('[data-action="request-grades-sync"]')) {
+			handleRequestGradesSync();
+			return;
+		}
 		const scopeBtn = e.target.closest("[data-grades-scope]");
 		if (scopeBtn) {
 			state.gradesScope = scopeBtn.dataset.gradesScope;
@@ -1322,6 +1354,10 @@ function bindEvents() {
 		}
 		if (e.target.closest("#status-refresh-btn")) {
 			refreshDashboard({manual: true});
+			return;
+		}
+		if (e.target.closest('[data-action="request-grades-sync"]')) {
+			handleRequestGradesSync();
 			return;
 		}
 		if (e.target.closest("#install-pwa-btn") && state.deferredInstallPrompt) {

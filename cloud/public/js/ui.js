@@ -422,6 +422,101 @@ function renderAssignmentCard(item, coursesMap, now, state, showUrgency) {
 	`;
 }
 
+function formatPastRelativeTime(ms) {
+	if (ms === null || ms === undefined) return "—";
+	return formatRelativeTime(ms, Math.max(Date.now(), ms + 1));
+}
+
+function translateGradesSyncError(rawError) {
+	if (!rawError) return "שגיאה לא ידועה";
+	const code = String(rawError).trim();
+	switch (code) {
+		case "not_logged_in":
+			return "לא מחובר לאתר הציונים";
+		case "login_required":
+			return "נדרשת התחברות לאתר הציונים";
+		case "login_timeout":
+			return "פג הזמן להתחברות אוטומטית";
+		case "timeout":
+			return "תם הזמן הקצוב לבקשה";
+		case "network":
+			return "שגיאת רשת";
+		case "disabled":
+			return "כבוי בהגדרות התוסף";
+		default: {
+			const httpMatch = /^http_(\d{3})$/.exec(code);
+			if (httpMatch) {
+				return `שגיאת שרת (${httpMatch[1]})`;
+			}
+			return code;
+		}
+	}
+}
+
+function renderGradesSyncButton(state, {primary = false} = {}) {
+	const busy = Boolean(state.gradesSyncBusy);
+	const req = state.data?.gradesSyncRequest ?? null;
+	const isPending = req?.status === "pending";
+	const btnVariant = primary ? "btn-primary" : "btn-pull-grades";
+	return `
+		<button
+			type="button"
+			class="btn ${btnVariant} btn-sm ${isPending && !primary ? "is-queued" : ""}"
+			data-action="request-grades-sync"
+			${busy ? "disabled" : ""}
+			${isPending ? 'title="הבקשה כבר בתור — לחצו לשליחה מחדש"' : ""}
+		>
+			${busy ? `<span class="btn-icon spin">${ICONS.refresh}</span>` : `<span class="btn-icon">${ICONS.cloudDownload}</span>`}
+			<span>${busy ? "שולח בקשה..." : "משוך ציונים מהתוסף"}</span>
+		</button>
+	`;
+}
+
+function renderGradesSyncStatusBadge(req, {align = "start"} = {}) {
+	if (!req || !req.status) return "";
+	if (req.status === "pending") {
+		const rel = formatPastRelativeTime(req.requestedAt);
+		return `
+			<div class="grades-sync-status is-pending align-${align}" role="status">
+				<span class="grades-sync-dot pending" aria-hidden="true"></span>
+				<span class="grades-sync-text">ממתין לתוסף בדפדפן למשיכת ציונים (נשלח ${escapeHtml(rel)})</span>
+				<span class="grades-sync-queue-label">הבקשה בתור לתוסף...</span>
+			</div>
+		`;
+	}
+	if (req.status === "done") {
+		const rel = formatPastRelativeTime(req.completedAt ?? req.requestedAt);
+		const count = req.result?.gradedCourses;
+		const countText = typeof count === "number" ? `${count} ציונים` : "הושלמה";
+		return `
+			<div class="grades-sync-status is-done align-${align}" role="status">
+				<span class="grades-sync-dot done" aria-hidden="true"></span>
+				<span class="grades-sync-text">משיכת ציונים אחרונה: <span class="tnum">${escapeHtml(countText)}</span> (${escapeHtml(rel)})</span>
+			</div>
+		`;
+	}
+	if (req.status === "error") {
+		const translated = translateGradesSyncError(req.result?.error);
+		return `
+			<div class="grades-sync-status is-error align-${align}" role="status">
+				<span class="grades-sync-dot error" aria-hidden="true"></span>
+				<span class="grades-sync-text">משיכת הציונים נכשלה (${escapeHtml(translated)})</span>
+			</div>
+		`;
+	}
+	return "";
+}
+
+function renderGradesSyncControl(state, {align = "end", primary = false} = {}) {
+	const badge = renderGradesSyncStatusBadge(state.data?.gradesSyncRequest, {align});
+	return `
+		<div class="grades-sync-control align-${align}">
+			${renderGradesSyncButton(state, {primary})}
+			${badge}
+		</div>
+	`;
+}
+
 export function renderGradesView(container, state) {
 	if (!state.data && state.loading) {
 		renderSkeletonView(container);
@@ -431,16 +526,22 @@ export function renderGradesView(container, state) {
 	const allGrades = state.data?.grades ?? [];
 	if (allGrades.length === 0) {
 		container.innerHTML = `
-			<div class="view-header">
-				<div>
+			<div class="view-header view-header-empty-grades">
+				<div class="view-header-text">
 					<h1 class="view-title">ציונים וממוצע</h1>
 					<p class="view-subtitle">חישוב ממוצע אקדמי זהה למחשבון <span dir="ltr" class="ltr-inline">Technion++</span></p>
+				</div>
+				<div class="view-header-actions">
+					${renderGradesSyncControl(state, {align: "end"})}
 				</div>
 			</div>
 			<div class="card-slick empty-state">
 				<div class="empty-icon">${ICONS.grades}</div>
 				<h3 class="empty-title">אין עדיין ציונים מסונכרנים</h3>
-				<p class="empty-text">ייבאו או הוסיפו קורסים במחשבון הציונים של <span dir="ltr" class="ltr-inline">Technion++</span> ובצעו סנכרון כדי לצפות בהם כאן.</p>
+				<p class="empty-text">ייבאו או הוסיפו קורסים במחשבון הציונים של <span dir="ltr" class="ltr-inline">Technion++</span> ובצעו סנכרון, או משכו ציונים ישירות מהתוסף בדפדפן.</p>
+				<div class="empty-actions">
+					${renderGradesSyncControl(state, {align: "center", primary: true})}
+				</div>
 			</div>
 		`;
 		return;
@@ -460,10 +561,13 @@ export function renderGradesView(container, state) {
 	const trendSvg = buildTrendChartSvg(groupCoursesBySemester(activeCourses).oldestFirst);
 
 	container.innerHTML = `
-		<div class="view-header">
-			<div>
+		<div class="view-header has-actions">
+			<div class="view-header-text">
 				<h1 class="view-title">ציונים וממוצע</h1>
 				<p class="view-subtitle">חישוב ממוצע אקדמי בהתאמה למחשבון <span dir="ltr" class="ltr-inline">Technion++</span></p>
+			</div>
+			<div class="view-header-actions">
+				${renderGradesSyncControl(state, {align: "end"})}
 			</div>
 		</div>
 
@@ -644,11 +748,15 @@ export function renderStatusView(container, state) {
 						<span class="kv-val tnum">${renderCloudSyncValue(data?.cloudSync)}</span>
 					</div>
 				</div>
-				<div style="margin-top: 14px; display: flex; justify-content: flex-end;">
-					<button type="button" id="status-refresh-btn" class="btn btn-sm">
-						${ICONS.refresh}
-						<span>רענן עכשיו</span>
-					</button>
+				<div class="sync-card-footer">
+					<div class="sync-card-buttons">
+						${renderGradesSyncButton(state)}
+						<button type="button" id="status-refresh-btn" class="btn btn-sm">
+							${ICONS.refresh}
+							<span>רענן עכשיו</span>
+						</button>
+					</div>
+					${renderGradesSyncStatusBadge(data?.gradesSyncRequest ?? null, {align: "end"})}
 				</div>
 			</section>
 

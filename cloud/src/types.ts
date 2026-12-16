@@ -181,3 +181,43 @@ export interface PushPayload {
 	badgeCount?: number;
 	urgency?: "low" | "normal" | "high";
 }
+
+export type RemoteCommandName = "sync_grades";
+
+export type RemoteCommandStatus = "pending" | "done" | "error";
+
+export interface RemoteCommandItem {
+	command: RemoteCommandName;
+	requestedAt: number;
+}
+
+export interface GradesSyncResult {
+	gradedCourses?: number;
+	added?: number;
+	updated?: number;
+	error?: string | null;
+}
+
+export interface GradesSyncRequestSummary {
+	requestedAt: number;
+	status: RemoteCommandStatus;
+	completedAt: number | null;
+	result: GradesSyncResult | null;
+}
+
+export interface RemoteCommandRow {
+	command: RemoteCommandName;
+	requested_at: number;
+	status: RemoteCommandStatus;
+	completed_at: number | null;
+	result_json: string | null;
+}
+
+export interface CommandCompletePayload {
+	command: RemoteCommandName;
+	ok: boolean;
+	gradedCourses?: number;
+	added?: number;
+	updated?: number;
+	error?: string | null;
+}
