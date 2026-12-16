@@ -1,3 +1,5 @@
+import {parseHtmlSafely} from "./utils.js";
+
 export class CommonPopup {
 	private readonly title: string;
 
@@ -92,7 +94,7 @@ export class CommonPopup {
 				break;
 			case "document":
 				const text = await response.text();
-				data = new DOMParser().parseFromString(text, "text/html");
+				data = parseHtmlSafely(text);
 				break;
 			default:
 				data = await response.text();

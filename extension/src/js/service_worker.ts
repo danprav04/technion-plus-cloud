@@ -1,4 +1,4 @@
-import {reverseString, xorStrings, calculateBuses} from "./utils.js";
+import {reverseString, xorStrings, calculateBuses, parseHtmlSafely} from "./utils.js";
 import {TE_cloudSync, TE_scheduleCloudSync, TE_testCloudConnection} from "./cloud_sync.js";
 
 const isBackgroundContext = typeof window === "undefined" || !window.location.pathname.startsWith("/html/");
@@ -57,7 +57,7 @@ async function XHR(
 			break;
 		case "document":
 			if (typeof DOMParser !== "undefined") {
-				const doc = new DOMParser().parseFromString(await response.text(), "text/html");
+				const doc = parseHtmlSafely(await response.text());
 				const courseList = Array.from(doc.querySelectorAll(".tilecontainer"));
 				// noinspection DuplicatedCode
 				const actions = {
@@ -65,7 +65,12 @@ async function XHR(
 						return courseList.map((course) => course.querySelector("h3")!.textContent);
 					},
 					get CourseLinks() {
-						return courseList.map((course) => course.getAttribute("onClick")!.split("='")[1]);
+						return courseList.map(
+							(course) =>
+								(course.getAttribute("data-tpp-onclick") ?? course.getAttribute("onClick"))!.split(
+									"='"
+								)[1]
+						);
 					},
 					get WebworkForm() {
 						const form = doc.querySelector("form");

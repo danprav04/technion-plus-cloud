@@ -1,3 +1,5 @@
+import {parseHtmlSafely} from "./utils.js";
+
 chrome.runtime.onMessage.addListener((message, _, sendResponse) => {
 	switch (message.mess_t) {
 		case "audio notification":
@@ -6,7 +8,7 @@ chrome.runtime.onMessage.addListener((message, _, sendResponse) => {
 			void audio.play();
 			break;
 		case "DOMParser":
-			const doc = new DOMParser().parseFromString(message.data, "text/html");
+			const doc = parseHtmlSafely(message.data);
 			const courseList = Array.from(doc.querySelectorAll(".tilecontainer"));
 			// noinspection DuplicatedCode
 			const actions = {
@@ -14,7 +16,10 @@ chrome.runtime.onMessage.addListener((message, _, sendResponse) => {
 					return courseList.map((course) => course.querySelector("h3")!.textContent);
 				},
 				get CourseLinks() {
-					return courseList.map((course) => course.getAttribute("onClick")!.split("='")[1]);
+					return courseList.map(
+						(course) =>
+							(course.getAttribute("data-tpp-onclick") ?? course.getAttribute("onClick"))!.split("='")[1]
+					);
 				},
 				get WebworkForm() {
 					const form = doc.querySelector("form");

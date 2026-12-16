@@ -49,4 +49,22 @@ async function calculateBuses(stationID: number): Promise<BusArrival[]> {
 	});
 }
 
-export {reverseString, xorStrings, resetBadge, resolveTheme, calculateBuses};
+/**
+ * Parse untrusted HTML with DOMParser without triggering Chrome MV3 CSP violations
+ * on inline `on*=` event handler attributes (e.g. Moodle's `<div onClick="...">`).
+ * Inline handlers are renamed to `data-tpp-on*` so callers can still inspect them.
+ */
+function parseHtmlSafely(html: string): Document {
+	const safeHtml = html.trimStart().startsWith("BEGIN:VCALENDAR")
+		? html
+		: html.replace(/<[a-z](?:[^>"']|"[^"]*"|'[^']*')*>/gi, (tag) =>
+				tag.replace(
+					/("[^"]*"|'[^']*')|(\s)(on[a-z]+)(?=\s*=)/gi,
+					(match, quoted: string | undefined, ws: string, attr: string) =>
+						quoted ? match : `${ws}data-tpp-${attr}`
+				)
+			);
+	return new DOMParser().parseFromString(safeHtml, "text/html");
+}
+
+export {reverseString, xorStrings, resetBadge, resolveTheme, calculateBuses, parseHtmlSafely};
