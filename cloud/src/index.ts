@@ -34,6 +34,9 @@ import {
 	validateUnsubscribePayload,
 } from "./validation";
 
+const SESSION_COOKIE_NAME = "tpp_session";
+const SESSION_MAX_AGE_SEC = 31536000; // 1 year
+
 const CORS_HEADERS: Record<string, string> = {
 	"Access-Control-Allow-Origin": "*",
 	"Access-Control-Allow-Headers": "Authorization, Content-Type",
@@ -47,15 +50,67 @@ const API_HEADERS: Record<string, string> = {
 	"Content-Type": "application/json; charset=utf-8",
 };
 
-function jsonResponse(body: unknown, status = 200): Response {
+function jsonResponse(body: unknown, status = 200, extraHeaders?: Record<string, string>): Response {
 	return new Response(JSON.stringify(body), {
 		status,
-		headers: API_HEADERS,
+		headers: extraHeaders ? {...API_HEADERS, ...extraHeaders} : API_HEADERS,
 	});
 }
 
 function errorResponse(message: string, status = 400): Response {
 	return jsonResponse({ok: false, error: message}, status);
+}
+
+function toBase64Url(bytes: Uint8Array): string {
+	let binary = "";
+	for (let i = 0; i < bytes.length; i++) {
+		binary += String.fromCharCode(bytes[i]);
+	}
+	return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+async function computeSessionToken(syncToken: string): Promise<string> {
+	const encoder = new TextEncoder();
+	const key = await crypto.subtle.importKey(
+		"raw",
+		encoder.encode(syncToken),
+		{name: "HMAC", hash: "SHA-256"},
+		false,
+		["sign"]
+	);
+	const sig = await crypto.subtle.sign("HMAC", key, encoder.encode("tpp-session-cookie-v1"));
+	return toBase64Url(new Uint8Array(sig));
+}
+
+function parseCookie(cookieHeader: string | null, name: string): string | null {
+	if (!cookieHeader) return null;
+	const parts = cookieHeader.split(";");
+	for (const part of parts) {
+		const eqIdx = part.indexOf("=");
+		if (eqIdx === -1) continue;
+		const key = part.slice(0, eqIdx).trim();
+		if (key === name) {
+			const rawVal = part.slice(eqIdx + 1).trim();
+			try {
+				return decodeURIComponent(rawVal);
+			} catch {
+				return rawVal;
+			}
+		}
+	}
+	return null;
+}
+
+function buildSessionCookieHeader(value: string, maxAge: number, isHttps: boolean): string {
+	const parts = [
+		`${SESSION_COOKIE_NAME}=${value}`,
+		"Path=/",
+		`Max-Age=${maxAge}`,
+		"HttpOnly",
+		"SameSite=Strict",
+	];
+	if (isHttps) parts.push("Secure");
+	return parts.join("; ");
 }
 
 async function constantTimeTokenMatch(provided: string, expected: string): Promise<boolean> {
@@ -73,18 +128,46 @@ async function constantTimeTokenMatch(provided: string, expected: string): Promi
 	return diff === 0;
 }
 
-async function isAuthorized(request: Request, env: Env): Promise<boolean> {
+type AuthCheckResult =
+	| {ok: true; method: "bearer" | "cookie"}
+	| {ok: false; status: 401 | 403; error: string};
+
+async function isAuthorized(request: Request, env: Env, url: URL): Promise<AuthCheckResult> {
 	const expected = env.SYNC_TOKEN;
 	if (typeof expected !== "string" || expected.length === 0) {
-		return false;
+		return {ok: false, status: 401, error: "unauthorized"};
 	}
+
 	const authHeader = request.headers.get("Authorization");
-	if (!authHeader) return false;
-	const match = /^Bearer\s+(.+)$/i.exec(authHeader);
-	if (!match) return false;
-	const provided = match[1].trim();
-	if (provided.length === 0) return false;
-	return constantTimeTokenMatch(provided, expected);
+	if (authHeader !== null) {
+		const match = /^Bearer\s+(.+)$/i.exec(authHeader);
+		if (!match) return {ok: false, status: 401, error: "unauthorized"};
+		const provided = match[1].trim();
+		if (provided.length === 0) return {ok: false, status: 401, error: "unauthorized"};
+		const valid = await constantTimeTokenMatch(provided, expected);
+		return valid ? {ok: true, method: "bearer"} : {ok: false, status: 401, error: "unauthorized"};
+	}
+
+	const cookieVal = parseCookie(request.headers.get("Cookie"), SESSION_COOKIE_NAME);
+	if (!cookieVal) {
+		return {ok: false, status: 401, error: "unauthorized"};
+	}
+
+	const expectedCookie = await computeSessionToken(expected);
+	const cookieValid = await constantTimeTokenMatch(cookieVal, expectedCookie);
+	if (!cookieValid) {
+		return {ok: false, status: 401, error: "unauthorized"};
+	}
+
+	// CSRF protection for cookie-authenticated state-changing requests
+	if (request.method === "POST") {
+		const origin = request.headers.get("Origin");
+		if (origin !== url.origin) {
+			return {ok: false, status: 403, error: "forbidden_origin"};
+		}
+	}
+
+	return {ok: true, method: "cookie"};
 }
 
 function mapAssignmentRow(row: AssignmentRow) {
@@ -571,11 +654,41 @@ export default {
 			});
 		}
 
-		if (!(await isAuthorized(request, env))) {
-			return errorResponse("unauthorized", 401);
+		if (request.method === "POST" && path === "/api/auth/logout") {
+			const origin = request.headers.get("Origin");
+			if (origin !== null && origin !== url.origin) {
+				return errorResponse("forbidden_origin", 403);
+			}
+			return jsonResponse(
+				{ok: true},
+				200,
+				{"Set-Cookie": buildSessionCookieHeader("", 0, url.protocol === "https:")}
+			);
+		}
+
+		const auth = await isAuthorized(request, env, url);
+		if (!auth.ok) {
+			return errorResponse(auth.error, auth.status);
 		}
 
 		try {
+			if (request.method === "POST" && path === "/api/auth/session") {
+				if (auth.method !== "bearer") {
+					return errorResponse("unauthorized", 401);
+				}
+				const sessionToken = await computeSessionToken(env.SYNC_TOKEN);
+				return jsonResponse(
+					{ok: true},
+					200,
+					{
+						"Set-Cookie": buildSessionCookieHeader(
+							sessionToken,
+							SESSION_MAX_AGE_SEC,
+							url.protocol === "https:"
+						),
+					}
+				);
+			}
 			if (request.method === "POST" && path === "/api/sync") {
 				return await handleSync(request, env, ctx);
 			}

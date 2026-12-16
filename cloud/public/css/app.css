@@ -578,6 +578,172 @@ body {
 	line-height: 1.5;
 }
 
+.login-divider {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	margin: 16px 0 12px;
+	font-size: 12px;
+	color: var(--text-tertiary);
+}
+
+.login-divider::before,
+.login-divider::after {
+	content: "";
+	flex: 1;
+	height: 1px;
+	background: var(--border-hairline);
+}
+
+/* QR Scanner Modal */
+.qr-backdrop {
+	align-items: center;
+	padding: 20px;
+}
+
+.qr-dialog {
+	width: 100%;
+	max-width: 420px;
+	border-radius: 16px;
+	background: var(--surface-glass-strong);
+	box-shadow:
+		inset 0 1px 0 0 var(--specular-top),
+		var(--shadow-raised);
+	padding: 18px;
+	display: flex;
+	flex-direction: column;
+	gap: 14px;
+}
+
+.qr-header {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 10px;
+}
+
+.qr-title {
+	margin: 0;
+	font-size: 16px;
+	font-weight: 600;
+	letter-spacing: -0.015em;
+}
+
+.qr-viewfinder {
+	position: relative;
+	width: 100%;
+	aspect-ratio: 1 / 1;
+	max-height: 320px;
+	border-radius: 12px;
+	overflow: hidden;
+	background: var(--surface-recessed);
+	border: 1px solid var(--border-hairline);
+	display: grid;
+	place-items: center;
+}
+
+.qr-viewfinder video {
+	width: 100%;
+	height: 100%;
+	object-fit: cover;
+	display: block;
+}
+
+.qr-reticle {
+	position: absolute;
+	inset: 14%;
+	pointer-events: none;
+	overflow: hidden;
+}
+
+.qr-corner {
+	position: absolute;
+	width: 24px;
+	height: 24px;
+	border-color: var(--accent-text);
+	border-style: solid;
+	border-width: 0;
+}
+
+.qr-corner.tl {
+	top: 0;
+	left: 0;
+	border-top-width: 3px;
+	border-left-width: 3px;
+	border-top-left-radius: 6px;
+}
+
+.qr-corner.tr {
+	top: 0;
+	right: 0;
+	border-top-width: 3px;
+	border-right-width: 3px;
+	border-top-right-radius: 6px;
+}
+
+.qr-corner.bl {
+	bottom: 0;
+	left: 0;
+	border-bottom-width: 3px;
+	border-left-width: 3px;
+	border-bottom-left-radius: 6px;
+}
+
+.qr-corner.br {
+	bottom: 0;
+	right: 0;
+	border-bottom-width: 3px;
+	border-right-width: 3px;
+	border-bottom-right-radius: 6px;
+}
+
+.qr-scan-line {
+	position: absolute;
+	inset-inline: 6px;
+	top: 0;
+	height: 2px;
+	border-radius: 999px;
+	background: linear-gradient(90deg, transparent, var(--accent-text), transparent);
+	box-shadow: 0 0 10px var(--accent);
+	will-change: transform;
+	animation: qrScanLine 2.2s ease-in-out infinite alternate;
+}
+
+@keyframes qrScanLine {
+	0% {
+		transform: translate3d(0, 8px, 0);
+		opacity: 0.7;
+	}
+	100% {
+		transform: translate3d(0, 196px, 0);
+		opacity: 1;
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.qr-scan-line {
+		animation: none !important;
+		display: none;
+	}
+}
+
+.qr-status {
+	margin: 0;
+	font-size: 12.5px;
+	text-align: center;
+	color: var(--text-secondary);
+}
+
+.qr-status.err {
+	color: var(--danger-text);
+}
+
+.qr-actions {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+}
+
 /* App Shell Layout */
 .app-shell {
 	position: relative;

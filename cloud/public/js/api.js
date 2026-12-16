@@ -1,5 +1,8 @@
 const TOKEN_KEY = "tpp_sync_token";
 const THEME_KEY = "tpp_theme";
+const IDB_NAME = "tpp-auth-db";
+const IDB_STORE = "kv";
+const IDB_TOKEN_KEY = "sync_token";
 
 export class ApiError extends Error {
 	constructor(message, status = 0, code = "error") {
@@ -8,6 +11,76 @@ export class ApiError extends Error {
 		this.status = status;
 		this.code = code;
 	}
+}
+
+function openAuthIdb() {
+	return new Promise((resolve, reject) => {
+		if (typeof indexedDB === "undefined") {
+			reject(new Error("IndexedDB unavailable"));
+			return;
+		}
+		const req = indexedDB.open(IDB_NAME, 1);
+		req.onupgradeneeded = () => {
+			const db = req.result;
+			if (!db.objectStoreNames.contains(IDB_STORE)) {
+				db.createObjectStore(IDB_STORE);
+			}
+		};
+		req.onsuccess = () => resolve(req.result);
+		req.onerror = () => reject(req.error || new Error("IDB open failed"));
+	});
+}
+
+export async function idbGetToken() {
+	try {
+		const db = await openAuthIdb();
+		return await new Promise((resolve) => {
+			const tx = db.transaction(IDB_STORE, "readonly");
+			const req = tx.objectStore(IDB_STORE).get(IDB_TOKEN_KEY);
+			req.onsuccess = () => resolve(typeof req.result === "string" ? req.result : "");
+			req.onerror = () => resolve("");
+			tx.oncomplete = () => db.close();
+			tx.onerror = () => db.close();
+		});
+	} catch {
+		return "";
+	}
+}
+
+export async function idbSetToken(tok) {
+	try {
+		const db = await openAuthIdb();
+		await new Promise((resolve) => {
+			const tx = db.transaction(IDB_STORE, "readwrite");
+			tx.objectStore(IDB_STORE).put(tok, IDB_TOKEN_KEY);
+			tx.oncomplete = () => {
+				db.close();
+				resolve();
+			};
+			tx.onerror = () => {
+				db.close();
+				resolve();
+			};
+		});
+	} catch {}
+}
+
+export async function idbDeleteToken() {
+	try {
+		const db = await openAuthIdb();
+		await new Promise((resolve) => {
+			const tx = db.transaction(IDB_STORE, "readwrite");
+			tx.objectStore(IDB_STORE).delete(IDB_TOKEN_KEY);
+			tx.oncomplete = () => {
+				db.close();
+				resolve();
+			};
+			tx.onerror = () => {
+				db.close();
+				resolve();
+			};
+		});
+	} catch {}
 }
 
 export function getToken() {
@@ -19,14 +92,62 @@ export function getToken() {
 }
 
 export function setToken(token) {
-	localStorage.setItem(TOKEN_KEY, token.trim());
+	const clean = token.trim();
+	try {
+		localStorage.setItem(TOKEN_KEY, clean);
+	} catch {}
+	return idbSetToken(clean);
 }
 
-export function clearToken() {
-	localStorage.removeItem(TOKEN_KEY);
+export async function restoreTokenFromIdb() {
+	const tok = (await idbGetToken()).trim();
+	if (tok) {
+		try {
+			localStorage.setItem(TOKEN_KEY, tok);
+		} catch {}
+	}
+	return tok;
+}
+
+export async function clearToken() {
+	try {
+		localStorage.removeItem(TOKEN_KEY);
+	} catch {}
+	await idbDeleteToken();
 	if (navigator.serviceWorker?.controller) {
 		navigator.serviceWorker.controller.postMessage({type: "CLEAR_API_CACHE"});
 	}
+}
+
+export function requestPersistentStorage() {
+	try {
+		navigator.storage?.persist?.().catch(() => {});
+	} catch {}
+}
+
+export async function establishSessionCookie(token = getToken()) {
+	if (!token) return false;
+	try {
+		const res = await fetch("/api/auth/session", {
+			method: "POST",
+			credentials: "same-origin",
+			headers: {
+				Authorization: `Bearer ${token}`,
+			},
+		});
+		return res.ok;
+	} catch {
+		return false;
+	}
+}
+
+export async function logoutSession() {
+	try {
+		await fetch("/api/auth/logout", {
+			method: "POST",
+			credentials: "same-origin",
+		});
+	} catch {}
 }
 
 export function getThemePref() {
@@ -58,16 +179,16 @@ export function applyTheme(pref = getThemePref()) {
 }
 
 export async function fetchDashboard(token = getToken()) {
-	if (!token) {
-		throw new ApiError("לא הוזן טוקן", 401, "unauthorized");
+	const headers = {};
+	if (token) {
+		headers.Authorization = `Bearer ${token}`;
 	}
 	let res;
 	try {
 		res = await fetch("/api/dashboard", {
 			method: "GET",
-			headers: {
-				Authorization: `Bearer ${token}`,
-			},
+			credentials: "same-origin",
+			headers,
 		});
 	} catch {
 		throw new ApiError("אין חיבור לרשת", 0, "offline");
@@ -96,13 +217,15 @@ export async function fetchDashboard(token = getToken()) {
 }
 
 async function apiJsonRequest(path, {method = "GET", body = null, token = getToken()} = {}) {
-	if (!token) {
-		throw new ApiError("לא הוזן טוקן", 401, "unauthorized");
+	const headers = {};
+	if (token) {
+		headers.Authorization = `Bearer ${token}`;
 	}
-	const headers = {
-		Authorization: `Bearer ${token}`,
+	const init = {
+		method,
+		credentials: "same-origin",
+		headers,
 	};
-	const init = {method, headers};
 	if (body !== null) {
 		headers["Content-Type"] = "application/json";
 		init.body = JSON.stringify(body);
@@ -300,5 +423,7 @@ export const ICONS = {
 	close: `<svg class="icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>`,
 	install: `<svg class="icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/></svg>`,
 	bell: `<svg class="icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg>`,
+	qr: `<svg class="icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect width="5" height="5" x="3" y="3" rx="1"/><rect width="5" height="5" x="16" y="3" rx="1"/><rect width="5" height="5" x="3" y="16" rx="1"/><path d="M21 16h-3a2 2 0 0 0-2 2v3"/><path d="M21 21v.01"/><path d="M12 7v3a2 2 0 0 1-2 2H7"/><path d="M3 12h.01"/><path d="M12 3h.01"/><path d="M12 16v.01"/><path d="M16 12h1"/><path d="M21 12v.01"/><path d="M12 21v-1"/></svg>`,
+	camera: `<svg class="icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z"/><circle cx="12" cy="13" r="3"/></svg>`,
 	logout: `<svg class="icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" x2="9" y1="12" y2="12"/></svg>`,
 };

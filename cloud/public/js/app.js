@@ -3,6 +3,7 @@ import {
 	applyTheme,
 	clearToken,
 	escapeHtml,
+	establishSessionCookie,
 	fetchDashboard,
 	fetchPushStatus,
 	formatCountdown,
@@ -10,7 +11,10 @@ import {
 	formatRelativeTime,
 	getToken,
 	ICONS,
+	logoutSession,
 	postAssignmentAction,
+	requestPersistentStorage,
+	restoreTokenFromIdb,
 	sendTestPush,
 	setThemePref,
 	setToken,
@@ -58,7 +62,25 @@ const state = {
 	pushBusy: false,
 	pushFeedback: null,
 	pendingFocusUid: null,
+	isAuthenticatedSession: false,
+	sessionCookieEnsured: false,
+	qrModalOpen: false,
+	qrStream: null,
+	qrRafId: null,
+	qrLastScanAt: 0,
+	jsQrPromise: null,
 };
+
+function hasActiveAuth() {
+	return Boolean(getToken()) || state.isAuthenticatedSession;
+}
+
+function ensureSessionCookieOnce(token) {
+	if (state.sessionCookieEnsured || !token || navigator.onLine === false) return;
+	establishSessionCookie(token).then((ok) => {
+		if (ok) state.sessionCookieEnsured = true;
+	});
+}
 
 const VIEW_TITLES = {
 	assignments: "מטלות",
@@ -196,11 +218,11 @@ function setActiveView(viewName, {pushHash = true} = {}) {
 
 	renderCurrentView();
 
-	if (viewName === "status" && getToken()) {
+	if (viewName === "status" && hasActiveAuth()) {
 		syncPushState();
 	}
 
-	if (state.fromCache && navigator.onLine !== false && state.data !== null && getToken()) {
+	if (state.fromCache && navigator.onLine !== false && state.data !== null && hasActiveAuth()) {
 		if (Date.now() - state.lastFetchAt > 1_000) {
 			refreshDashboard({silent: true});
 		}
@@ -234,7 +256,7 @@ function scheduleCacheHealRetry() {
 
 	state.cacheRetryTimer = setTimeout(() => {
 		state.cacheRetryTimer = null;
-		if (state.fromCache && navigator.onLine !== false && getToken()) {
+		if (state.fromCache && navigator.onLine !== false && hasActiveAuth()) {
 			state.lastCacheRetryAt = Date.now();
 			refreshDashboard({silent: true});
 		}
@@ -242,11 +264,11 @@ function scheduleCacheHealRetry() {
 }
 
 async function refreshDashboard({silent = false} = {}) {
-	const token = getToken();
-	if (!token) {
+	if (!hasActiveAuth()) {
 		showLoginView();
 		return false;
 	}
+	const token = getToken();
 
 	if (!silent) state.loading = true;
 	setRefreshingUi(true);
@@ -254,6 +276,7 @@ async function refreshDashboard({silent = false} = {}) {
 
 	try {
 		const {data, fromCache, cachedAt} = await fetchDashboard(token);
+		state.isAuthenticatedSession = true;
 		state.data = data;
 		state.fromCache = fromCache;
 		state.cachedAt = cachedAt;
@@ -262,9 +285,12 @@ async function refreshDashboard({silent = false} = {}) {
 		errorBanner.hidden = true;
 		if (fromCache) {
 			scheduleCacheHealRetry();
-		} else if (state.cacheRetryTimer !== null) {
-			clearTimeout(state.cacheRetryTimer);
-			state.cacheRetryTimer = null;
+		} else {
+			if (state.cacheRetryTimer !== null) {
+				clearTimeout(state.cacheRetryTimer);
+				state.cacheRetryTimer = null;
+			}
+			if (token) ensureSessionCookieOnce(token);
 		}
 		renderCurrentView();
 		if (state.pendingFocusUid) {
@@ -279,7 +305,9 @@ async function refreshDashboard({silent = false} = {}) {
 	} catch (err) {
 		state.loading = false;
 		if (err instanceof ApiError && err.status === 401) {
-			clearToken();
+			state.isAuthenticatedSession = false;
+			state.sessionCookieEnsured = false;
+			await clearToken();
 			state.data = null;
 			showLoginView(err.message);
 			return false;
@@ -348,7 +376,9 @@ async function applyOptimisticAction(uid, action, {allowUndoToast = true} = {}) 
 		state.data.pendingActionCount = prevPendingCount;
 		renderCurrentView();
 		if (err instanceof ApiError && err.status === 401) {
-			clearToken();
+			state.isAuthenticatedSession = false;
+			state.sessionCookieEnsured = false;
+			await clearToken();
 			showLoginView(err.message);
 			return;
 		}
@@ -609,7 +639,7 @@ function renderCommandPalette() {
 }
 
 function openCommandPalette() {
-	if (!getToken()) return;
+	if (!hasActiveAuth()) return;
 	state.cmdOpen = true;
 	state.cmdSelectedIndex = 0;
 	const backdrop = document.getElementById("cmd-backdrop");
@@ -702,7 +732,7 @@ function registerServiceWorker() {
 }
 
 async function syncPushState() {
-	if (!getToken()) return;
+	if (!hasActiveAuth()) return;
 	try {
 		const [statusRes, sub] = await Promise.all([
 			fetchPushStatus(),
@@ -716,7 +746,9 @@ async function syncPushState() {
 		if (state.view === "status") renderCurrentView();
 	} catch (err) {
 		if (err instanceof ApiError && err.status === 401) {
-			clearToken();
+			state.isAuthenticatedSession = false;
+			state.sessionCookieEnsured = false;
+			await clearToken();
 			showLoginView(err.message);
 		}
 	}
@@ -834,6 +866,295 @@ function promptSwUpdate(reg) {
 	});
 }
 
+async function completeLoginWithToken(token, {successToast = null} = {}) {
+	const clean = token.trim();
+	const {data, fromCache, cachedAt} = await fetchDashboard(clean);
+	await setToken(clean);
+	const cookieOk = await establishSessionCookie(clean);
+	requestPersistentStorage();
+
+	state.isAuthenticatedSession = true;
+	state.sessionCookieEnsured = cookieOk;
+	state.data = data;
+	state.fromCache = fromCache;
+	state.cachedAt = cachedAt;
+	state.lastFetchAt = Date.now();
+	showAppShell();
+	setActiveView(state.view, {pushHash: false});
+	if (state.pendingFocusUid) {
+		const targetUid = state.pendingFocusUid;
+		state.pendingFocusUid = null;
+		focusAssignmentByUid(targetUid);
+	}
+	if (successToast) {
+		showToast(successToast);
+	}
+}
+
+export function extractTokenFromQr(rawText) {
+	const text = (rawText || "").trim();
+	if (!text) return null;
+	if (/^https?:\/\//i.test(text)) {
+		try {
+			const parsed = new URL(text);
+			const hashMatch = /(?:^|#|&)pair=([^&]+)/.exec(parsed.hash);
+			if (hashMatch) {
+				const decoded = decodeURIComponent(hashMatch[1]).trim();
+				if (decoded.length > 0) return decoded;
+			}
+			const qPair = parsed.searchParams.get("pair")?.trim();
+			if (qPair) return qPair;
+			const qTok = parsed.searchParams.get("token")?.trim();
+			if (qTok) return qTok;
+			return null;
+		} catch {
+			return null;
+		}
+	}
+	if (!/\s/.test(text) && text.length >= 8) {
+		return text;
+	}
+	return null;
+}
+
+function ensureJsQr() {
+	if (typeof window.jsQR === "function") {
+		return Promise.resolve(window.jsQR);
+	}
+	if (state.jsQrPromise) {
+		return state.jsQrPromise;
+	}
+	state.jsQrPromise = new Promise((resolve, reject) => {
+		const script = document.createElement("script");
+		script.src = "/js/vendor/jsqr.js";
+		script.async = true;
+		script.onload = () => {
+			if (typeof window.jsQR === "function") resolve(window.jsQR);
+			else reject(new Error("jsQR failed to initialize"));
+		};
+		script.onerror = () => reject(new Error("Failed to load QR decoder"));
+		document.head.appendChild(script);
+	});
+	return state.jsQrPromise;
+}
+
+function setQrStatus(message, isError = false) {
+	const el = document.getElementById("qr-status");
+	if (!el) return;
+	el.textContent = message;
+	el.classList.toggle("err", isError);
+}
+
+function stopQrScanner() {
+	if (state.qrRafId !== null) {
+		cancelAnimationFrame(state.qrRafId);
+		state.qrRafId = null;
+	}
+	if (state.qrStream) {
+		for (const track of state.qrStream.getTracks()) {
+			try {
+				track.stop();
+			} catch {}
+		}
+		state.qrStream = null;
+	}
+	const video = document.getElementById("qr-video");
+	if (video) {
+		video.srcObject = null;
+	}
+	state.qrModalOpen = false;
+	const modal = document.getElementById("qr-modal");
+	if (modal) modal.hidden = true;
+}
+
+async function handleDecodedQrText(rawText) {
+	const token = extractTokenFromQr(rawText);
+	if (!token) {
+		setQrStatus("קוד ה־QR אינו מכיל טוקן תקין של Technion++", true);
+		return false;
+	}
+	stopQrScanner();
+	const tokenInput = document.getElementById("token-input");
+	const errEl = document.getElementById("login-error");
+	const submitBtn = document.getElementById("login-submit");
+	const submitLabel = document.getElementById("login-submit-label");
+	if (tokenInput) tokenInput.value = token;
+	if (errEl) errEl.hidden = true;
+	if (submitBtn) submitBtn.disabled = true;
+	if (submitLabel) submitLabel.textContent = "מחבר מכשיר...";
+	try {
+		await completeLoginWithToken(token, {successToast: "המכשיר חובר בהצלחה באמצעות QR!"});
+		if (tokenInput) tokenInput.value = "";
+		return true;
+	} catch (err) {
+		if (errEl) {
+			errEl.textContent = err.message || "החיבור נכשל";
+			errEl.hidden = false;
+		}
+		return false;
+	} finally {
+		if (submitBtn) submitBtn.disabled = false;
+		if (submitLabel) submitLabel.textContent = "התחברות וסנכרון";
+	}
+}
+
+async function startQrScanner() {
+	const modal = document.getElementById("qr-modal");
+	const video = document.getElementById("qr-video");
+	if (!modal || !video) return;
+
+	state.qrModalOpen = true;
+	modal.hidden = false;
+	setQrStatus("מפעיל מצלמה...");
+
+	if (!navigator.mediaDevices?.getUserMedia) {
+		setQrStatus("המצלמה אינה זמינה בדפדפן זה — בחרו תמונת QR מהגלריה", true);
+		return;
+	}
+
+	let stream;
+	try {
+		stream = await navigator.mediaDevices.getUserMedia({
+			video: {facingMode: {ideal: "environment"}},
+			audio: false,
+		});
+	} catch {
+		if (state.qrModalOpen) {
+			setQrStatus("לא ניתן לגשת למצלמה — בחרו תמונת QR מהגלריה למטה", true);
+		}
+		return;
+	}
+
+	if (!state.qrModalOpen) {
+		for (const t of stream.getTracks()) t.stop();
+		return;
+	}
+
+	state.qrStream = stream;
+	video.srcObject = stream;
+	try {
+		await video.play();
+	} catch {}
+
+	setQrStatus("כוונו את המצלמה לקוד ה־QR בהגדרות התוסף");
+
+	let detector = null;
+	if ("BarcodeDetector" in window) {
+		try {
+			detector = new window.BarcodeDetector({formats: ["qr_code"]});
+		} catch {
+			detector = null;
+		}
+	}
+
+	const canvas = document.createElement("canvas");
+	const ctx2d = canvas.getContext("2d", {willReadFrequently: true});
+	let decodingFrame = false;
+
+	const tick = async (ts) => {
+		if (!state.qrModalOpen) return;
+		if (!decodingFrame && ts - state.qrLastScanAt >= 150 && video.readyState >= 2 && video.videoWidth > 0) {
+			state.qrLastScanAt = ts;
+			decodingFrame = true;
+			try {
+				let decoded = null;
+				if (detector) {
+					try {
+						const codes = await detector.detect(video);
+						decoded = codes?.[0]?.rawValue || null;
+					} catch {
+						detector = null;
+					}
+				}
+				if (!detector && ctx2d) {
+					const jsQR = await ensureJsQr();
+					const scale = Math.min(1, 640 / Math.max(video.videoWidth, video.videoHeight));
+					const w = Math.max(1, Math.round(video.videoWidth * scale));
+					const h = Math.max(1, Math.round(video.videoHeight * scale));
+					canvas.width = w;
+					canvas.height = h;
+					ctx2d.drawImage(video, 0, 0, w, h);
+					const imgData = ctx2d.getImageData(0, 0, w, h);
+					const res = jsQR(imgData.data, w, h, {inversionAttempts: "dontInvert"});
+					decoded = res?.data || null;
+				}
+				if (decoded && state.qrModalOpen) {
+					const ok = await handleDecodedQrText(decoded);
+					if (ok) return;
+				}
+			} catch {
+				// Ignore transient frame decode errors
+			} finally {
+				decodingFrame = false;
+			}
+		}
+		if (state.qrModalOpen) {
+			state.qrRafId = requestAnimationFrame(tick);
+		}
+	};
+
+	state.qrRafId = requestAnimationFrame(tick);
+}
+
+async function handleQrImageFile(file) {
+	if (!file) return;
+	setQrStatus("סורק תמונה...");
+	try {
+		let source = null;
+		let cleanup = () => {};
+		if (typeof createImageBitmap === "function") {
+			source = await createImageBitmap(file);
+			cleanup = () => source.close?.();
+		} else {
+			const objUrl = URL.createObjectURL(file);
+			source = await new Promise((resolve, reject) => {
+				const img = new Image();
+				img.onload = () => resolve(img);
+				img.onerror = reject;
+				img.src = objUrl;
+			});
+			cleanup = () => URL.revokeObjectURL(objUrl);
+		}
+
+		try {
+			const srcW = source.width || source.naturalWidth;
+			const srcH = source.height || source.naturalHeight;
+			const scale = Math.min(1, 1024 / Math.max(srcW, srcH));
+			const w = Math.max(1, Math.round(srcW * scale));
+			const h = Math.max(1, Math.round(srcH * scale));
+			const canvas = document.createElement("canvas");
+			canvas.width = w;
+			canvas.height = h;
+			const ctx2d = canvas.getContext("2d", {willReadFrequently: true});
+			ctx2d.drawImage(source, 0, 0, w, h);
+
+			let decoded = null;
+			if ("BarcodeDetector" in window) {
+				try {
+					const detector = new window.BarcodeDetector({formats: ["qr_code"]});
+					const codes = await detector.detect(canvas);
+					decoded = codes?.[0]?.rawValue || null;
+				} catch {}
+			}
+			if (!decoded) {
+				const jsQR = await ensureJsQr();
+				const imgData = ctx2d.getImageData(0, 0, w, h);
+				const res = jsQR(imgData.data, w, h, {inversionAttempts: "attemptBoth"});
+				decoded = res?.data || null;
+			}
+			if (!decoded) {
+				setQrStatus("לא זוהה קוד QR בתמונה שנבחרה", true);
+				return;
+			}
+			await handleDecodedQrText(decoded);
+		} finally {
+			cleanup();
+		}
+	} catch {
+		setQrStatus("לא ניתן לקרוא את קובץ התמונה", true);
+	}
+}
+
 function bindEvents() {
 	// Login form
 	const tokenInput = document.getElementById("token-input");
@@ -863,15 +1184,8 @@ function bindEvents() {
 		submitLabel.textContent = "מאמת טוקן...";
 
 		try {
-			const {data, fromCache, cachedAt} = await fetchDashboard(token);
-			setToken(token);
+			await completeLoginWithToken(token);
 			tokenInput.value = "";
-			state.data = data;
-			state.fromCache = fromCache;
-			state.cachedAt = cachedAt;
-			state.lastFetchAt = Date.now();
-			showAppShell();
-			renderCurrentView();
 		} catch (err) {
 			errEl.textContent = err.message || "התחברות נכשלה";
 			errEl.hidden = false;
@@ -879,6 +1193,21 @@ function bindEvents() {
 			submitBtn.disabled = false;
 			submitLabel.textContent = "התחברות וסנכרון";
 		}
+	});
+
+	// QR Scanner events
+	document.getElementById("open-qr-scan-btn")?.addEventListener("click", () => startQrScanner());
+	document.getElementById("qr-close-btn")?.addEventListener("click", () => stopQrScanner());
+	document.getElementById("qr-modal")?.addEventListener("click", (e) => {
+		if (e.target.id === "qr-modal") stopQrScanner();
+	});
+	document.getElementById("qr-pick-image-btn")?.addEventListener("click", () => {
+		document.getElementById("qr-file-input")?.click();
+	});
+	document.getElementById("qr-file-input")?.addEventListener("change", (e) => {
+		const file = e.target.files?.[0];
+		e.target.value = "";
+		if (file) handleQrImageFile(file);
 	});
 
 	// Navigation buttons
@@ -1009,11 +1338,14 @@ function bindEvents() {
 			return;
 		}
 		if (e.target.closest("#logout-btn")) {
-			clearToken();
+			await logoutSession();
+			await clearToken();
 			if (state.cacheRetryTimer !== null) {
 				clearTimeout(state.cacheRetryTimer);
 				state.cacheRetryTimer = null;
 			}
+			state.isAuthenticatedSession = false;
+			state.sessionCookieEnsured = false;
 			state.data = null;
 			state.pushStatus = null;
 			state.pushDeviceSubscribed = false;
@@ -1072,6 +1404,12 @@ function bindEvents() {
 			return;
 		}
 
+		if (state.qrModalOpen && e.key === "Escape") {
+			e.preventDefault();
+			stopQrScanner();
+			return;
+		}
+
 		if (state.cmdOpen) {
 			if (e.key === "Escape") {
 				e.preventDefault();
@@ -1103,7 +1441,7 @@ function bindEvents() {
 			!e.altKey &&
 			!["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement?.tagName)
 		) {
-			if (getToken()) {
+			if (hasActiveAuth()) {
 				e.preventDefault();
 				if (state.view !== "assignments") setActiveView("assignments");
 				document.getElementById("assignments-search")?.focus();
@@ -1114,12 +1452,16 @@ function bindEvents() {
 	// Online / Offline & Visibility / Periodic Auto-refresh
 	window.addEventListener("online", () => {
 		updateBannersAndChrome();
-		if (getToken()) refreshDashboard({silent: true});
+		if (hasActiveAuth()) refreshDashboard({silent: true});
 	});
 	window.addEventListener("offline", () => updateBannersAndChrome());
 
 	document.addEventListener("visibilitychange", () => {
-		if (document.visibilityState === "visible" && getToken()) {
+		if (document.visibilityState === "hidden" && state.qrModalOpen) {
+			stopQrScanner();
+			return;
+		}
+		if (document.visibilityState === "visible" && hasActiveAuth()) {
 			if (Date.now() - state.lastFetchAt > 5_000) {
 				refreshDashboard({silent: true});
 			}
@@ -1127,7 +1469,7 @@ function bindEvents() {
 	});
 
 	setInterval(() => {
-		if (document.visibilityState === "visible" && getToken()) {
+		if (document.visibilityState === "visible" && hasActiveAuth()) {
 			refreshDashboard({silent: true});
 		}
 	}, 60_000);
@@ -1159,7 +1501,18 @@ function bindEvents() {
 	});
 }
 
-function init() {
+function extractPairTokenFromHash(hashStr) {
+	if (!hashStr) return "";
+	const match = /(?:^|#|&)pair=([^&]+)/.exec(hashStr);
+	if (!match) return "";
+	try {
+		return decodeURIComponent(match[1]).trim();
+	} catch {
+		return match[1].trim();
+	}
+}
+
+async function init() {
 	applyTheme();
 	hydrateStaticIcons();
 	renderAssignmentsShell(document.getElementById("view-assignments"));
@@ -1177,15 +1530,55 @@ function init() {
 	if (urlUid) {
 		state.pendingFocusUid = urlUid;
 		params.delete("uid");
-		const cleanUrl = `${window.location.pathname}${params.toString() ? `?${params.toString()}` : ""}`;
+		const cleanUrl = `${window.location.pathname}${params.toString() ? `?${params.toString()}` : ""}${window.location.hash}`;
 		history.replaceState(null, "", cleanUrl);
 	}
 
-	if (getToken()) {
+	// 1. #pair=<token> auto-login + immediate URL scrub
+	const pairToken = extractPairTokenFromHash(window.location.hash);
+	if (pairToken) {
+		history.replaceState(null, "", `${window.location.pathname}${window.location.search}`);
+		try {
+			await completeLoginWithToken(pairToken, {successToast: "המכשיר חובר בהצלחה!"});
+			return;
+		} catch (err) {
+			showLoginView(err.message || "החיבור באמצעות הקישור נכשל");
+			return;
+		}
+	}
+
+	// 2. localStorage -> IndexedDB fallback
+	let token = getToken();
+	if (!token) {
+		token = await restoreTokenFromIdb();
+	}
+
+	if (token) {
+		state.isAuthenticatedSession = true;
 		showAppShell();
 		setActiveView(state.view, {pushHash: false});
-		refreshDashboard();
-	} else {
+		await refreshDashboard();
+		ensureSessionCookieOnce(token);
+		return;
+	}
+
+	// 3. Probe HttpOnly session cookie (or offline cached dashboard) before showing login
+	try {
+		const {data, fromCache, cachedAt} = await fetchDashboard("");
+		state.isAuthenticatedSession = true;
+		state.sessionCookieEnsured = true;
+		state.data = data;
+		state.fromCache = fromCache;
+		state.cachedAt = cachedAt;
+		state.lastFetchAt = Date.now();
+		showAppShell();
+		setActiveView(state.view, {pushHash: false});
+		if (state.pendingFocusUid) {
+			const targetUid = state.pendingFocusUid;
+			state.pendingFocusUid = null;
+			focusAssignmentByUid(targetUid);
+		}
+	} catch {
 		showLoginView();
 	}
 }

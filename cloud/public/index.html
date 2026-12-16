@@ -65,6 +65,12 @@
 					</button>
 				</form>
 
+				<div class="login-divider"><span>או</span></div>
+				<button type="button" id="open-qr-scan-btn" class="btn btn-full">
+					<span class="btn-icon" data-icon="qr"></span>
+					<span>סריקת קוד QR מהתוסף</span>
+				</button>
+
 				<p class="login-hint">
 					את הטוקן מגדירים בהגדרות של תוסף <span dir="ltr" class="ltr-inline">Technion++</span> בדפדפן. הטוקן נשמר מקומית במכשיר זה בלבד.
 				</p>
@@ -205,6 +211,36 @@
 					<span><kbd class="kbd">↑</kbd> <kbd class="kbd">↓</kbd> ניווט</span>
 					<span><kbd class="kbd">Enter</kbd> בחירה</span>
 					<span><kbd class="kbd">Esc</kbd> סגירה</span>
+				</div>
+			</div>
+		</div>
+
+		<!-- QR Scanner Modal -->
+		<div id="qr-modal" class="cmd-backdrop qr-backdrop" hidden>
+			<div class="qr-dialog glass-panel" role="dialog" aria-modal="true" aria-label="סריקת קוד QR מהתוסף">
+				<div class="qr-header">
+					<h2 class="qr-title">סריקת קוד QR מהתוסף</h2>
+					<button type="button" id="qr-close-btn" class="icon-btn" aria-label="סגור סורק">
+						<span data-icon="close"></span>
+					</button>
+				</div>
+				<div class="qr-viewfinder">
+					<video id="qr-video" playsinline muted autoplay></video>
+					<div class="qr-reticle" aria-hidden="true">
+						<span class="qr-corner tl"></span>
+						<span class="qr-corner tr"></span>
+						<span class="qr-corner bl"></span>
+						<span class="qr-corner br"></span>
+						<div class="qr-scan-line"></div>
+					</div>
+				</div>
+				<p id="qr-status" class="qr-status">כוונו את המצלמה לקוד ה־QR בהגדרות התוסף</p>
+				<div class="qr-actions">
+					<button type="button" id="qr-pick-image-btn" class="btn btn-full">
+						<span class="btn-icon" data-icon="camera"></span>
+						<span>בחר תמונת QR מהגלריה</span>
+					</button>
+					<input id="qr-file-input" type="file" accept="image/*" hidden />
 				</div>
 			</div>
 		</div>

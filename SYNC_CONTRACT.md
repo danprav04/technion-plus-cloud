@@ -137,3 +137,10 @@ All routes require `Authorization: Bearer <SYNC_TOKEN>` and return `Cache-Contro
 Notifications fire automatically on:
 1. `POST /api/sync` when newly discovered open assignments arrive (skipped on initial empty-DB seed).
 2. Cloudflare Cron Trigger (`*/30 * * * *`) for upcoming deadlines in the enabled `24h`, `3h`, and `1h` windows, deduplicated via `sent_notifications`.
+
+## Persistent Session Cookies & QR Pairing (`/api/auth/*`, PWA)
+
+- `POST /api/auth/session` (Bearer-only): sets a 1-year `HttpOnly; Secure; SameSite=Strict` cookie `tpp_session` derived via `HMAC-SHA256(SYNC_TOKEN, "tpp-session-cookie-v1")`.
+- Cookie-authenticated `POST /api/*` requests enforce `Origin === request.origin` (`403` otherwise) to prevent CSRF.
+- `POST /api/auth/logout`: clears `tpp_session` (`Max-Age=0`).
+- QR Pairing format: `https://<host>/#pair=<URL-encoded SYNC_TOKEN>`. The fragment is never sent to the server and is scrubbed via `history.replaceState` on boot.

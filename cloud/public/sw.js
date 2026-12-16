@@ -1,4 +1,4 @@
-const CACHE_VERSION = "tpp-cloud-v3";
+const CACHE_VERSION = "tpp-cloud-v4";
 const STATIC_CACHE = `${CACHE_VERSION}-static`;
 const API_CACHE = `${CACHE_VERSION}-api`;
 const DASHBOARD_CACHE_KEY = "/api/dashboard";
@@ -12,6 +12,7 @@ const APP_SHELL = [
 	"/js/api.js",
 	"/js/gpa.js",
 	"/js/ui.js",
+	"/js/vendor/jsqr.js",
 	"/icons/icon.svg",
 	"/icons/icon-192.png",
 	"/icons/icon-512.png",

@@ -10,11 +10,13 @@
     "db:migrate:remote": "wrangler d1 migrations apply technion-plus-db --remote",
     "typecheck": "tsc --noEmit",
     "icons": "node scripts/make-icons.mjs",
-    "vapid:gen": "node scripts/gen-vapid.mjs"
+    "vapid:gen": "node scripts/gen-vapid.mjs",
+    "vendor:jsqr": "node -e \"require('node:fs').copyFileSync('node_modules/jsqr/dist/jsQR.js','public/js/vendor/jsqr.js')\""
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^4.20250418.0",
     "@resvg/resvg-js": "^2.6.2",
+    "jsqr": "^1.4.0",
     "typescript": "^5.8.3",
     "wrangler": "^4.14.0"
   },
