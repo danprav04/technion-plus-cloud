@@ -144,3 +144,11 @@ Notifications fire automatically on:
 - Cookie-authenticated `POST /api/*` requests enforce `Origin === request.origin` (`403` otherwise) to prevent CSRF.
 - `POST /api/auth/logout`: clears `tpp_session` (`Max-Age=0`).
 - QR Pairing format: `https://<host>/#pair=<URL-encoded SYNC_TOKEN>`. The fragment is never sent to the server and is scrubbed via `history.replaceState` on boot.
+
+## Autonomous Cloud Moodle Sync (`feeds.moodle` & `POST /api/sync/cloud`)
+
+- `POST /api/sync` accepts an optional `feeds` field:
+  - `feeds.moodle = {"calProp":"userid=...&authtoken=...","filterToggles":{...}}` — strictly validated against `/^userid=\d+&authtoken=[a-zA-Z0-9_-]{8,128}$/` (SSRF-safe, read-only Moodle iCal token only), encrypted with AES-256-GCM using Worker secret `FEED_ENCRYPTION_KEY`, and stored in `cloud_feeds`.
+  - `feeds.moodle = null` — deletes the stored encrypted feed immediately.
+- `POST /api/sync/cloud` (Bearer or CSRF-checked session cookie; 60s cooldown unless `{"force":true}`) and the 30-minute Cron Trigger decrypt `calProp`, fetch `moodle26.technion.ac.il/calendar/export_execute.php?...` directly from Cloudflare, upsert Moodle assignments while preserving existing `done`/`pinned` and pending actions, leave other sources (e.g. WeBWorK) untouched, and fire Web Push alerts for new assignments.
+- `GET /api/dashboard` includes read-only `cloudSync: { moodleConfigured, lastRunAt, lastOk, lastError, lastCount }` (never exposing tokens or ciphertext).

@@ -35,16 +35,18 @@ npm run dev
    ```powershell
    npx wrangler d1 create technion-plus-db
    ```
-3. הריצו את המיגרציות על מסד הנתונים המרוחק (`0001_init.sql` ו־`0002_push.sql`):
+3. הריצו את המיגרציות על מסד הנתונים המרוחק (`0001_init.sql`, `0002_push.sql`, `0003_cloud_feeds.sql`):
    ```powershell
    npm run db:migrate:remote
    ```
-4. הגדירו את סודות ה־Worker (טוקן סנכרון + מפתחות VAPID):
+4. הגדירו את סודות ה־Worker (טוקן סנכרון, מפתחות VAPID, ומפתח הצפנה להזנת Moodle):
    ```powershell
    npx wrangler secret put SYNC_TOKEN
    npm run vapid:gen
    npx wrangler secret put VAPID_PUBLIC_KEY
    npx wrangler secret put VAPID_PRIVATE_KEY
+   node -e "console.log(require('crypto').randomBytes(32).toString('base64url'))"
+   npx wrangler secret put FEED_ENCRYPTION_KEY
    ```
    (משתנה `VAPID_SUBJECT` כבר מוגדר תחת `vars` ב־`wrangler.jsonc` כ־`mailto:admin@danprav.me`.)
 5. פרסו את ה־Worker ואת אפליקציית ה־PWA:

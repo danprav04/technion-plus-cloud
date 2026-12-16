@@ -214,10 +214,16 @@ export async function notifyNewAssignments(
 ): Promise<void> {
 	if (candidates.length === 0 || !isVapidConfigured(env)) return;
 
-	const [sentRes, badgeRow] = await env.DB.batch([
+	const [prefsRow, subRow, sentRes, badgeRow] = await env.DB.batch([
+		env.DB.prepare("SELECT notify_new FROM notification_prefs WHERE id = 1"),
+		env.DB.prepare("SELECT COUNT(*) AS cnt FROM push_subscriptions"),
 		env.DB.prepare("SELECT uid FROM sent_notifications WHERE kind = 'new'"),
 		env.DB.prepare("SELECT COUNT(*) AS cnt FROM assignments WHERE done = 0"),
 	]);
+
+	const notifyNewEnabled = Boolean((prefsRow.results?.[0] as {notify_new: number} | undefined)?.notify_new ?? 1);
+	const subCount = Number((subRow.results?.[0] as {cnt: number} | undefined)?.cnt ?? 0);
+	if (!notifyNewEnabled || subCount === 0) return;
 
 	const sentSet = new Set(((sentRes.results ?? []) as Array<{uid: string}>).map((r) => r.uid));
 	const fresh = candidates.filter((c) => !sentSet.has(c.uid));

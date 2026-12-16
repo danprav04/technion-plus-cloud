@@ -20,6 +20,7 @@ import {
 	setToken,
 	subscribePush,
 	SYSTEM_LABELS,
+	triggerCloudSync,
 	unsubscribePush,
 	updatePushPrefs,
 	urlBase64ToUint8Array,
@@ -263,7 +264,7 @@ function scheduleCacheHealRetry() {
 	}, 5_000);
 }
 
-async function refreshDashboard({silent = false} = {}) {
+async function refreshDashboard({silent = false, manual = false} = {}) {
 	if (!hasActiveAuth()) {
 		showLoginView();
 		return false;
@@ -275,6 +276,12 @@ async function refreshDashboard({silent = false} = {}) {
 	const errorBanner = document.getElementById("error-banner");
 
 	try {
+		if (manual && state.data?.cloudSync?.moodleConfigured && navigator.onLine !== false) {
+			const lastRun = state.data.cloudSync.lastRunAt;
+			if (!lastRun || Date.now() - lastRun > 60_000) {
+				await triggerCloudSync().catch(() => null);
+			}
+		}
 		const {data, fromCache, cachedAt} = await fetchDashboard(token);
 		state.isAuthenticatedSession = true;
 		state.data = data;
@@ -520,7 +527,7 @@ function setupPullToRefresh() {
 				indicator.style.height = "44px";
 				indicator.classList.add("loading");
 				ptrText.textContent = "מרענן...";
-				await refreshDashboard();
+				await refreshDashboard({manual: true});
 				indicator.classList.remove("loading");
 			}
 			indicator.style.height = "0px";
@@ -682,7 +689,7 @@ function executeCommandItem(item) {
 	if (item.type === "nav") {
 		setActiveView(item.view);
 	} else if (item.type === "refresh") {
-		refreshDashboard();
+		refreshDashboard({manual: true});
 	} else if (item.type === "theme") {
 		const resolved = document.documentElement.dataset.resolvedTheme;
 		setThemePref(resolved === "dark" ? "light" : "dark");
@@ -1217,7 +1224,7 @@ function bindEvents() {
 
 	// Refresh buttons
 	for (const id of ["desktop-refresh-btn", "mobile-refresh-btn", "error-retry-btn"]) {
-		document.getElementById(id)?.addEventListener("click", () => refreshDashboard());
+		document.getElementById(id)?.addEventListener("click", () => refreshDashboard({manual: true}));
 	}
 
 	// Assignments view events
@@ -1314,7 +1321,7 @@ function bindEvents() {
 			return;
 		}
 		if (e.target.closest("#status-refresh-btn")) {
-			refreshDashboard();
+			refreshDashboard({manual: true});
 			return;
 		}
 		if (e.target.closest("#install-pwa-btn") && state.deferredInstallPrompt) {

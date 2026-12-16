@@ -1,3 +1,4 @@
+import {storeMoodleFeed, syncMoodleFromCloud} from "./feeds";
 import {
 	getNotificationPrefs,
 	getVapidConfig,
@@ -10,6 +11,7 @@ import {
 import type {
 	AssignmentRow,
 	CalculatorCourse,
+	CloudFeedRow,
 	CourseItem,
 	Env,
 	GradeRow,
@@ -27,6 +29,7 @@ import {
 	ValidationError,
 	validateAckPayload,
 	validateActionPayload,
+	validateCloudSyncPayload,
 	validatePushPrefsPayload,
 	validatePushTestPayload,
 	validateSubscribePayload,
@@ -385,6 +388,10 @@ async function handleSync(request: Request, env: Env, ctx: ExecutionContext): Pr
 	const coursesCount = Number((results[courseCountIdx].results[0] as {cnt: number} | undefined)?.cnt ?? 0);
 	const pendingRows = (results[pendingIdx].results ?? []) as PendingActionRow[];
 
+	if (payload.feeds && Object.prototype.hasOwnProperty.call(payload.feeds, "moodle") && payload.feeds.moodle !== undefined) {
+		await storeMoodleFeed(env, payload.feeds.moodle);
+	}
+
 	if (newOpenCandidates.length > 0) {
 		ctx.waitUntil(
 			notifyNewAssignments(env, newOpenCandidates, syncedAt).catch((err) => {
@@ -444,6 +451,9 @@ async function handleDashboard(env: Env): Promise<Response> {
 		),
 		env.DB.prepare("SELECT synced_at, client_json, sources_json FROM sync_log ORDER BY id DESC LIMIT 1"),
 		env.DB.prepare("SELECT COUNT(*) AS cnt FROM pending_actions"),
+		env.DB.prepare(
+			"SELECT source, enabled, last_run_at, last_ok, last_error, last_count FROM cloud_feeds WHERE source = 'moodle'"
+		),
 	]);
 
 	const assignmentRows = (results[0].results ?? []) as AssignmentRow[];
@@ -451,6 +461,19 @@ async function handleDashboard(env: Env): Promise<Response> {
 	const gradeRows = (results[2].results ?? []) as GradeRow[];
 	const syncLogRow = (results[3].results?.[0] as SyncLogRow | undefined) ?? null;
 	const pendingCount = Number((results[4].results?.[0] as {cnt: number} | undefined)?.cnt ?? 0);
+	const feedRow = (results[5].results?.[0] as Pick<
+		CloudFeedRow,
+		"source" | "enabled" | "last_run_at" | "last_ok" | "last_error" | "last_count"
+	> | undefined) ?? null;
+
+	const hasEncryptionKey = Boolean(env.FEED_ENCRYPTION_KEY?.trim());
+	const cloudSync = {
+		moodleConfigured: Boolean(feedRow && feedRow.enabled && hasEncryptionKey),
+		lastRunAt: feedRow?.last_run_at ?? null,
+		lastOk: feedRow?.last_ok !== null && feedRow?.last_ok !== undefined ? Boolean(feedRow.last_ok) : null,
+		lastError: feedRow?.last_error ?? null,
+		lastCount: feedRow?.last_count ?? null,
+	};
 
 	return jsonResponse({
 		ok: true,
@@ -466,7 +489,15 @@ async function handleDashboard(env: Env): Promise<Response> {
 				}
 			: null,
 		pendingActionCount: pendingCount,
+		cloudSync,
 	});
+}
+
+async function handleCloudSync(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
+	const rawBody = await readOptionalJsonBodyWithLimit(request);
+	const {force} = validateCloudSyncPayload(rawBody);
+	const result = await syncMoodleFromCloud(env, ctx, {force, cooldownMs: 60_000});
+	return jsonResponse(result);
 }
 
 async function handleAssignmentAction(request: Request, env: Env): Promise<Response> {
@@ -692,6 +723,9 @@ export default {
 			if (request.method === "POST" && path === "/api/sync") {
 				return await handleSync(request, env, ctx);
 			}
+			if (request.method === "POST" && path === "/api/sync/cloud") {
+				return await handleCloudSync(request, env, ctx);
+			}
 			if (request.method === "POST" && path === "/api/actions/ack") {
 				return await handleActionsAck(request, env);
 			}
@@ -728,9 +762,18 @@ export default {
 
 	async scheduled(_controller: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
 		ctx.waitUntil(
-			handleScheduledDeadlines(env).catch((err) => {
-				console.error("Scheduled deadline push error:", err);
-			})
+			(async () => {
+				try {
+					await syncMoodleFromCloud(env, ctx);
+				} catch (err) {
+					console.error("Scheduled cloud Moodle sync error:", err);
+				}
+				try {
+					await handleScheduledDeadlines(env);
+				} catch (err) {
+					console.error("Scheduled deadline push error:", err);
+				}
+			})()
 		);
 	},
 } satisfies ExportedHandler<Env>;

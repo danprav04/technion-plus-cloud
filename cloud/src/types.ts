@@ -10,6 +10,39 @@ export interface Env {
 	VAPID_SUBJECT?: string;
 	VAPID_PUBLIC_KEY?: string;
 	VAPID_PRIVATE_KEY?: string;
+	FEED_ENCRYPTION_KEY?: string;
+}
+
+export interface MoodleFilterToggles {
+	appeals: boolean;
+	zooms: boolean;
+	attendance: boolean;
+	reserveDuty: boolean;
+}
+
+export interface MoodleFeedInput {
+	calProp: string;
+	filterToggles: MoodleFilterToggles;
+}
+
+export interface CloudFeedRow {
+	source: string;
+	encrypted_payload: string;
+	iv: string;
+	enabled: number;
+	last_run_at: number | null;
+	last_ok: number | null;
+	last_error: string | null;
+	last_count: number | null;
+	updated_at: number;
+}
+
+export interface CloudSyncSummary {
+	moodleConfigured: boolean;
+	lastRunAt: number | null;
+	lastOk: boolean | null;
+	lastError: string | null;
+	lastCount: number | null;
 }
 
 export interface ClientInfo {
@@ -65,6 +98,9 @@ export interface SyncPayload {
 	assignments: IncomingAssignment[];
 	courses: CourseItem[];
 	grades?: CalculatorCourse[];
+	feeds?: {
+		moodle?: MoodleFeedInput | null;
+	};
 }
 
 export interface AssignmentRow {

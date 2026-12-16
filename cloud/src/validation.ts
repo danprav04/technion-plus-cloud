@@ -1,9 +1,12 @@
+import {DEFAULT_FILTER_TOGGLES, isValidCalProp} from "./feeds";
 import type {
 	CalculatorCourse,
 	ClientInfo,
 	CourseItem,
 	HWSystem,
 	IncomingAssignment,
+	MoodleFeedInput,
+	MoodleFilterToggles,
 	PendingActionType,
 	SourcesMap,
 	SourceStatus,
@@ -354,6 +357,50 @@ export function validateSyncPayload(raw: unknown): SyncPayload {
 		grades = Array.from(seenGradeIds.values());
 	}
 
+	let feeds: {moodle?: MoodleFeedInput | null} | undefined;
+	if (Object.prototype.hasOwnProperty.call(raw, "feeds") && raw.feeds !== undefined) {
+		if (!isPlainObject(raw.feeds)) {
+			throw new ValidationError("feeds must be an object");
+		}
+		for (const key of Object.keys(raw.feeds)) {
+			if (key !== "moodle") {
+				throw new ValidationError(`unknown feed source: ${key}`);
+			}
+		}
+		feeds = {};
+		if (Object.prototype.hasOwnProperty.call(raw.feeds, "moodle") && raw.feeds.moodle !== undefined) {
+			if (raw.feeds.moodle === null) {
+				feeds.moodle = null;
+			} else {
+				if (!isPlainObject(raw.feeds.moodle)) {
+					throw new ValidationError("feeds.moodle must be an object or null");
+				}
+				const m = raw.feeds.moodle;
+				if (typeof m.calProp !== "string" || !isValidCalProp(m.calProp.trim())) {
+					throw new ValidationError("feeds.moodle.calProp is invalid");
+				}
+				const toggles: MoodleFilterToggles = {...DEFAULT_FILTER_TOGGLES};
+				if (m.filterToggles !== undefined && m.filterToggles !== null) {
+					if (!isPlainObject(m.filterToggles)) {
+						throw new ValidationError("feeds.moodle.filterToggles must be an object");
+					}
+					for (const k of ["appeals", "zooms", "attendance", "reserveDuty"] as const) {
+						if (m.filterToggles[k] !== undefined) {
+							if (typeof m.filterToggles[k] !== "boolean") {
+								throw new ValidationError(`feeds.moodle.filterToggles.${k} must be a boolean`);
+							}
+							toggles[k] = m.filterToggles[k] as boolean;
+						}
+					}
+				}
+				feeds.moodle = {
+					calProp: m.calProp.trim(),
+					filterToggles: toggles,
+				};
+			}
+		}
+	}
+
 	return {
 		schema: 1,
 		client,
@@ -362,6 +409,7 @@ export function validateSyncPayload(raw: unknown): SyncPayload {
 		assignments: Array.from(assignmentsByUid.values()),
 		courses,
 		grades,
+		feeds,
 	};
 }
 
@@ -510,4 +558,15 @@ export function validatePushTestPayload(raw: unknown): {endpoint?: string} {
 		throw new ValidationError("endpoint must be a non-empty string");
 	}
 	return {endpoint: clampString(raw.endpoint, 2048)};
+}
+
+export function validateCloudSyncPayload(raw: unknown): {force: boolean} {
+	if (raw === undefined || raw === null) return {force: false};
+	if (!isPlainObject(raw)) {
+		throw new ValidationError("body must be a JSON object");
+	}
+	if (raw.force !== undefined && typeof raw.force !== "boolean") {
+		throw new ValidationError("force must be a boolean");
+	}
+	return {force: Boolean(raw.force)};
 }

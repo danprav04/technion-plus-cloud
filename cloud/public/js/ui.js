@@ -639,6 +639,10 @@ export function renderStatusView(container, state) {
 						<span class="kv-key">נתונים בענן</span>
 						<span class="kv-val tnum">${data ? `${data.assignments.length} מטלות • ${data.grades.length} ציונים` : "—"}</span>
 					</div>
+					<div class="kv-row">
+						<span class="kv-key">סנכרון ענן אוטונומי (מודל)</span>
+						<span class="kv-val tnum">${renderCloudSyncValue(data?.cloudSync)}</span>
+					</div>
 				</div>
 				<div style="margin-top: 14px; display: flex; justify-content: flex-end;">
 					<button type="button" id="status-refresh-btn" class="btn btn-sm">
@@ -739,6 +743,21 @@ export function renderStatusView(container, state) {
 			</div>
 		</section>
 	`;
+}
+
+function renderCloudSyncValue(cloudSync) {
+	if (!cloudSync?.moodleConfigured) {
+		return `<span style="color: var(--text-tertiary);">לא מוגדר — הפעל בהגדרות התוסף</span>`;
+	}
+	const dotClass = cloudSync.lastOk === false ? "warn" : "ok";
+	const timeText = cloudSync.lastRunAt
+		? ` • ${escapeHtml(formatRelativeTime(cloudSync.lastRunAt))}`
+		: " • ממתין לריצה הבאה";
+	const errHtml =
+		cloudSync.lastOk === false && cloudSync.lastError
+			? `<div class="source-err" style="margin-top: 2px;">שגיאה: ${escapeHtml(cloudSync.lastError)}</div>`
+			: "";
+	return `<span class="source-status-pill"><span class="status-dot ${dotClass}"></span>פעיל</span>${timeText}${errHtml}`;
 }
 
 function renderPushCard(state, isIos, isStandalone) {

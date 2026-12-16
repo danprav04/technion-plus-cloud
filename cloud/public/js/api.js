@@ -296,6 +296,14 @@ export async function sendTestPush(endpoint = null, token = getToken()) {
 	});
 }
 
+export async function triggerCloudSync(force = false, token = getToken()) {
+	return apiJsonRequest("/api/sync/cloud", {
+		method: "POST",
+		body: force ? {force: true} : {},
+		token,
+	});
+}
+
 export function urlBase64ToUint8Array(base64String) {
 	const padding = "=".repeat((4 - (base64String.length % 4)) % 4);
 	const base64 = (base64String + padding).replace(/-/g, "+").replace(/_/g, "/");
