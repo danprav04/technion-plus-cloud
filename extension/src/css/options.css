@@ -288,6 +288,80 @@ footer {
 	color: #ff6b6b;
 }
 
+.cloud_qr_panel {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 16px;
+	margin: 10px 5px;
+	padding: 14px;
+	border: 1px solid rgb(12, 12, 13, 0.15);
+	border-radius: 6px;
+	background-color: #ffffff;
+	width: fit-content;
+	max-width: 100%;
+	box-sizing: border-box;
+}
+
+.cloud_qr_panel[hidden] {
+	display: none;
+}
+
+.cloud_qr_box {
+	background: #ffffff;
+	padding: 14px;
+	border-radius: 10px;
+	border: 1px solid rgb(12, 12, 13, 0.1);
+	line-height: 0;
+	flex-shrink: 0;
+}
+
+.cloud_qr_box svg {
+	width: 200px;
+	height: 200px;
+	display: block;
+}
+
+.cloud_qr_info {
+	max-width: 280px;
+	font-size: 12px;
+	line-height: 1.5;
+}
+
+.cloud_qr_domain {
+	font-weight: 700;
+	margin-bottom: 6px;
+	color: var(--prim-cool);
+	word-break: break-all;
+}
+
+.cloud_qr_instructions {
+	margin: 0 0 8px;
+}
+
+.cloud_qr_warning {
+	margin: 0;
+	font-weight: 600;
+	color: var(--status-danger);
+}
+
+[tplus="dm"] .cloud_qr_panel {
+	background-color: #2a2a2e;
+	border-color: rgb(255, 255, 255, 0.16);
+}
+
+[tplus="dm"] .cloud_qr_box {
+	border-color: transparent;
+}
+
+[tplus="dm"] .cloud_qr_domain {
+	color: #7eb6ff;
+}
+
+[tplus="dm"] .cloud_qr_warning {
+	color: #ff6b6b;
+}
+
 main {
 	margin-bottom: 64px;
 }

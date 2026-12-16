@@ -240,6 +240,9 @@
 				<div class="cloud_actions">
 					<button type="button" id="cloud_sync_test" class="cloud_btn">בדיקת חיבור</button>
 					<button type="button" id="cloud_sync_now" class="cloud_btn">סנכרן עכשיו</button>
+					<button type="button" id="cloud_qr_toggle" class="cloud_btn cloud_btn_secondary">
+						הצג קוד QR לנייד
+					</button>
 					<a
 						id="cloud_sync_dashboard"
 						class="cloud_btn cloud_btn_link disabled"
@@ -248,6 +251,16 @@
 						aria-disabled="true"
 						>פתח את לוח הבקרה</a
 					>
+				</div>
+				<div id="cloud_qr_panel" class="cloud_qr_panel" hidden>
+					<div id="cloud_qr_box" class="cloud_qr_box"></div>
+					<div class="cloud_qr_info">
+						<div id="cloud_qr_domain" class="cloud_qr_domain"></div>
+						<p class="cloud_qr_instructions">
+							סרוק במצלמת הטלפון או מתוך כפתור 'סריקת QR' במסך ההתחברות של האפליקציה.
+						</p>
+						<p class="cloud_qr_warning">שים לב: הקוד מכיל את אסימון הגישה שלך — אל תשתף צילום מסך שלו.</p>
+					</div>
 				</div>
 				<div id="cloud_sync_feedback" class="cloud_feedback" aria-live="polite"></div>
 				<div id="cloud_sync_status" class="cloud_sync_status">סטטוס סנכרון: טרם בוצע סנכרון.</div>

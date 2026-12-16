@@ -1,6 +1,7 @@
 import {resetBadge, resolveTheme, reverseString, xorStrings} from "./utils.js";
 import {TE_updateInfo} from "./service_worker.js";
 import {normalizeCloudSyncUrl} from "./cloud_sync.js";
+import {renderSVG} from "uqr";
 
 const TRANSIENT_BACKUP_KEYS = new Set(["dl_queue", "dl_current", "bus_alerts", "cloud_sync_lock"]);
 const UNSAFE_OBJECT_KEYS = new Set(["__proto__", "constructor", "prototype"]);
@@ -396,8 +397,64 @@ async function setupPage() {
 	const cloudToggleTokenBtn = document.getElementById("cloud_sync_toggle_token") as HTMLButtonElement;
 	const cloudTestBtn = document.getElementById("cloud_sync_test") as HTMLButtonElement;
 	const cloudSyncNowBtn = document.getElementById("cloud_sync_now") as HTMLButtonElement;
+	const cloudQrToggleBtn = document.getElementById("cloud_qr_toggle") as HTMLButtonElement;
+	const cloudQrPanel = document.getElementById("cloud_qr_panel") as HTMLDivElement;
+	const cloudQrBox = document.getElementById("cloud_qr_box") as HTMLDivElement;
+	const cloudQrDomain = document.getElementById("cloud_qr_domain") as HTMLDivElement;
 
-	cloudUrlInput.addEventListener("input", () => updateDashboardLink(cloudUrlInput.value));
+	const hideQrPanel = () => {
+		cloudQrPanel.hidden = true;
+		cloudQrBox.replaceChildren();
+		cloudQrDomain.textContent = "";
+		cloudQrToggleBtn.textContent = "הצג קוד QR לנייד";
+	};
+
+	const renderQrPanel = (): boolean => {
+		const norm = normalizeCloudSyncUrl(cloudUrlInput.value);
+		if (!norm.ok) {
+			setFeedback("cloud_sync_feedback", translateCloudError(norm.error), "err");
+			return false;
+		}
+		const token = cloudTokenInput.value.trim();
+		if (!token) {
+			setFeedback("cloud_sync_feedback", translateCloudError("missing_token"), "err");
+			return false;
+		}
+
+		const pairUrl = `${norm.url}/#pair=${encodeURIComponent(token)}`;
+		const svgMarkup = renderSVG(pairUrl, {
+			ecc: "M",
+			border: 2,
+			blackColor: "#000000",
+			whiteColor: "#ffffff",
+		});
+		const parsedSvg = new DOMParser().parseFromString(svgMarkup, "image/svg+xml");
+		cloudQrBox.replaceChildren(document.importNode(parsedSvg.documentElement, true));
+		const hostSpan = document.createElement("span");
+		hostSpan.dir = "ltr";
+		hostSpan.textContent = new URL(norm.url).host;
+		cloudQrDomain.replaceChildren(document.createTextNode("יעד: "), hostSpan);
+		cloudQrPanel.hidden = false;
+		cloudQrToggleBtn.textContent = "הסתר קוד QR";
+		return true;
+	};
+
+	cloudUrlInput.addEventListener("input", () => {
+		updateDashboardLink(cloudUrlInput.value);
+		if (!cloudQrPanel.hidden && !renderQrPanel()) hideQrPanel();
+	});
+
+	cloudTokenInput.addEventListener("input", () => {
+		if (!cloudQrPanel.hidden && !renderQrPanel()) hideQrPanel();
+	});
+
+	cloudQrToggleBtn.addEventListener("click", () => {
+		if (!cloudQrPanel.hidden) {
+			hideQrPanel();
+			return;
+		}
+		if (renderQrPanel()) setFeedback("cloud_sync_feedback", "", "");
+	});
 
 	cloudToggleTokenBtn.addEventListener("click", () => {
 		const isHidden = cloudTokenInput.type === "password";
