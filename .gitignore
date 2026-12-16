@@ -1,0 +1,21 @@
+# Dependencies & build artifacts
+node_modules/
+extension/dist/
+extension/dist.zip
+extension/source.zip
+
+# Cloudflare Wrangler & local secrets
+.wrangler/
+.dev.vars
+*.dev.vars
+
+# Personal extension backups & credentials (NEVER commit)
+technion-plus-backup*.json
+*-backup*.json
+
+# Cloud drive sync / OS temp files
+.tmp.drivedownload/
+.tmp.driveupload/
+.DS_Store
+Thumbs.db
+*.log

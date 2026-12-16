@@ -1,0 +1,139 @@
+# Technion++ Cloud Sync — Shared Contract
+
+Two components share this contract:
+
+- `extension/` — the Technion++ browser extension (MV3, TypeScript, Vite). Gathers data and pushes it.
+- `cloud/` — a single Cloudflare Worker (free plan) with a D1 database, which also serves the PWA dashboard
+  as static assets (Workers Static Assets). URL: `https://technionpp.danprav.me` (and `https://technion-plus-cloud.<account>.workers.dev`).
+
+## Auth
+
+- One personal secret token, set with `wrangler secret put SYNC_TOKEN` (for local dev: `cloud/.dev.vars`).
+- Every `/api/*` route except `GET /api/health` requires `Authorization: Bearer <SYNC_TOKEN>`.
+  Compare in constant time. Wrong or missing token → `401 {"ok":false,"error":"unauthorized"}`.
+- The extension stores `cloud_sync_url` + `cloud_sync_token` in `chrome.storage.local`.
+  The PWA stores the token in `localStorage` (entered once on a login screen; same origin as the API).
+- CORS on `/api/*`: `Access-Control-Allow-Origin: *`, allow headers `Authorization, Content-Type`,
+  methods `GET, POST, OPTIONS`; answer `OPTIONS` preflight with 204. (The extension's service worker calls
+  the API cross-origin without extra host permissions.)
+- **Never** send passwords, the CS calendar password, Moodle auth tokens or ID numbers to the cloud.
+
+## Identifiers
+
+`uid` = `"<sys>:<eventId>"`, where `sys ∈ {"moodle","cs","webwork","ua"}` (`ua` = user-added assignment)
+and `eventId` is the numeric id the extension already uses (`HWAssignment.eventID`).
+
+## `GET /api/health` (no auth)
+
+`200 {"ok":true,"service":"technion-plus-cloud","schema":1}`
+
+## `POST /api/sync` (extension → cloud)
+
+Request body (JSON, max 1 MB):
+
+```jsonc
+{
+  "schema": 1,
+  "client": {"version": "4.7.5", "browser": "chrome"},     // browser: "chrome" | "firefox"
+  "generatedAt": 1765900000000,                              // ms epoch
+  "sources": {                                               // which sources were gathered in THIS run
+    "moodle":  {"ok": true,  "error": null, "count": 7},
+    "cs":      {"ok": false, "error": "disabled", "count": 0},
+    "webwork": {"ok": true,  "error": null, "count": 3},
+    "ua":      {"ok": true,  "error": null, "count": 1}
+  },
+  "assignments": [
+    {
+      "uid": "moodle:123456",
+      "sys": "moodle",
+      "eventId": 123456,
+      "title": "תרגיל בית 3",
+      "description": "plain text, ≤ 500 chars",
+      "course": "מבני נתונים - חורף",   // display name, may be null
+      "courseNum": "234218",             // may be null
+      "dueAt": 1765990000000,            // ms epoch, null = no due date
+      "done": false,
+      "pinned": false,
+      "url": "https://moodle26.technion.ac.il/calendar/view.php?view=day&course=1&time=1765990000#event_123456" // may be null
+    }
+  ],
+  "courses": [{"num": "234218", "name": "מבני נתונים"}],   // from moodle_cal_courses; may be []
+  "grades": [                                                // the calculator's CalculatorCourse[]; omit key = don't touch
+    {"id": "course_1a2b3c4d", "num": "104031", "name": "חשבון אינפיניטסימלי 1מ'", "points": 5.5,
+     "binary": false, "grade": 85, "year": 2025, "semester": "חורף", "perm_ignored": false, "selected": true}
+  ]
+}
+```
+
+Server semantics (do everything in one `D1.batch` where possible):
+
+1. For each source `s` with `sources[s].ok === true`: upsert every assignment with `sys === s`, then delete
+   rows of `sys === s` whose `uid` was not in the payload (source is authoritative).
+   Sources with `ok:false` or absent → their rows are left untouched.
+2. Preserve `first_seen` on upsert (set only on insert). Set `updated_at = now`.
+3. If a **pending action** exists for a uid, the action's desired state wins over the incoming
+   `done`/`pinned` (the extension has not applied it yet).
+4. `courses`: upsert. `grades`: if the key is present, replace the whole grades table with it.
+5. Insert one row into `sync_log` (keep only the latest 200 rows).
+
+Response:
+
+```jsonc
+{
+  "ok": true,
+  "syncedAt": 1765900001234,
+  "counts": {"assignments": 11, "grades": 32, "courses": 6},
+  "pendingActions": [ {"id": 17, "uid": "cs:5521", "action": "done", "createdAt": 1765899000000} ]
+}
+```
+
+`action ∈ {"done","undone","pin","unpin"}`. Validation errors → `400 {"ok":false,"error":"..."}`.
+
+## `POST /api/actions/ack` (extension → cloud)
+
+Body `{"ids": [17, 18]}` → deletes those pending actions. Response `{"ok":true,"deleted":2}`.
+
+## `GET /api/dashboard` (PWA)
+
+```jsonc
+{
+  "ok": true,
+  "serverTime": 1765900002000,
+  "assignments": [ {"uid","sys","eventId","title","description","course","courseNum","dueAt","done","pinned","url","firstSeen","updatedAt"} ],
+  "courses": [{"num","name"}],
+  "grades": [ CalculatorCourse... ],
+  "lastSync": {"at": 1765900001234, "client": {...}, "sources": {...}} | null,
+  "pendingActionCount": 0
+}
+```
+
+## `POST /api/assignments/action` (PWA)
+
+Body `{"uid": "moodle:123456", "action": "done"}` → updates the row's `done`/`pinned` immediately in D1,
+and enqueues a pending action for the extension (replacing any earlier pending action for the same uid
+of the same kind — done/undone are one kind, pin/unpin another). Response `{"ok":true,"assignment":{...}}`.
+Unknown uid → 404.
+
+## Extension-side application of pending actions
+
+| action | moodle | cs | webwork | ua |
+|---|---|---|---|---|
+| done / undone | add/remove id in `moodle_cal_finished` | add/remove id in `cs_cal_finished` | `webwork_cal_events[id].done = true/false` | `user_agenda[id].done = true/false` |
+| pin / unpin | add/remove id in `pinned_assignments` | same | same | same + `user_agenda[id].pinned` |
+
+After applying, the extension calls `/api/actions/ack` with the ids it applied (also ack ids whose
+target no longer exists, so they don't pile up).
+
+## Web Push Notifications (`/api/push/*`, PWA)
+
+All routes require `Authorization: Bearer <SYNC_TOKEN>` and return `Cache-Control: no-store`.
+
+- `GET /api/push/status` → `{"ok":true,"configured":true,"vapidPublicKey":"...","subscriptionCount":1,"prefs":{"notifyNew":true,"notify24h":true,"notify3h":true,"notify1h":false}}`
+- `POST /api/push/subscribe` — body `{"subscription":{"endpoint":"https://...","keys":{"p256dh":"...","auth":"..."}},"userAgent":"..."}` → upserts device subscription.
+- `POST /api/push/unsubscribe` — body `{"endpoint":"https://..."}` → removes device subscription.
+- `POST /api/push/prefs` — body `{"notifyNew"?:bool,"notify24h"?:bool,"notify3h"?:bool,"notify1h"?:bool}` → updates notification rules.
+- `POST /api/push/test` — sends a test VAPID push notification (`aes128gcm`) to all subscribed devices (or `{endpoint}` for a single device).
+
+Notifications fire automatically on:
+1. `POST /api/sync` when newly discovered open assignments arrive (skipped on initial empty-DB seed).
+2. Cloudflare Cron Trigger (`*/30 * * * *`) for upcoming deadlines in the enabled `24h`, `3h`, and `1h` windows, deduplicated via `sent_notifications`.
