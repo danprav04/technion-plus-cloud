@@ -4,7 +4,8 @@ Two components share this contract:
 
 - `extension/` — the Technion++ browser extension (MV3, TypeScript, Vite). Gathers data and pushes it.
 - `cloud/` — a single Cloudflare Worker (free plan) with a D1 database, which also serves the PWA dashboard
-  as static assets (Workers Static Assets). URL: `https://technionpp.danprav.me` (and `https://technion-plus-cloud.<account>.workers.dev`).
+  as static assets (Workers Static Assets). URL form: `https://technion-plus-cloud.<your-subdomain>.workers.dev`
+  (or an optional custom domain attached to the Worker).
 
 ## Auth
 

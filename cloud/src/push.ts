@@ -54,7 +54,7 @@ export function getVapidConfig(env: Env): VapidKeys | null {
 		return null;
 	}
 
-	const subject = env.VAPID_SUBJECT?.trim() || "mailto:admin@danprav.me";
+	const subject = env.VAPID_SUBJECT?.trim() || "mailto:noreply@example.com";
 	return {subject, publicKey, privateKey};
 }
 

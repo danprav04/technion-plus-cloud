@@ -1,70 +1,102 @@
 # Technion++ Cloud
 
-הצד השרתי ואפליקציית ה־PWA של מערכת הסנכרון האישית עבור התוסף **Technion++**, בנוי לפריסה חינמית על גבי **Cloudflare Workers + D1 + Workers Static Assets**, עם תמיכה בהתראות **Web Push (VAPID)** ותזמוני דדליינים אוטומטיים (**Cron Triggers**).
-
-כתובת הייצור המוגדרת ב־`wrangler.jsonc`: `https://technionpp.danprav.me`
+הצד השרתי ואפליקציית ה־PWA של מערכת הסנכרון האישית עבור התוסף **Technion++**, בנוי לפריסה חינמית לחלוטין על גבי חשבון **Cloudflare Free** (**Workers + D1 + Workers Static Assets + Cron Triggers**), עם תמיכה בהתראות **Web Push (VAPID)** וסנכרון אוטונומי של מודל מהענן.
 
 ## דרישות מוקדמות
 
 - Node.js 22+
-- חשבון Cloudflare (תוכנית חינמית מספיקה לחלוטין)
+- חשבון **Cloudflare חינמי** (ללא צורך בדומיין משלכם — Cloudflare נותן כתובת `https://technion-plus-cloud.<your-subdomain>.workers.dev` בחינם; ניתן גם לחבר דומיין אישי אם יש)
+
+## פריסה לחשבון Cloudflare החינמי שלכם
+
+1. התקינו תלויות והעתיקו את קובץ התצורה לדוגמה:
+   ```bash
+   cd cloud
+   npm install
+   cp wrangler.example.jsonc wrangler.jsonc
+   ```
+   *(ב־Windows PowerShell: `Copy-Item wrangler.example.jsonc wrangler.jsonc`)*
+
+2. התחברו לחשבון ה־Cloudflare שלכם דרך Wrangler:
+   ```bash
+   npx wrangler login
+   ```
+
+3. צרו מסד נתונים D1 חינמי בחשבון שלכם:
+   ```bash
+   npx wrangler d1 create technion-plus-db
+   ```
+   העתיקו את ה־`database_id` שהודפס והדביקו אותו במקום `REPLACE_WITH_D1_ID` בתוך `cloud/wrangler.jsonc`.
+   *(מומלץ גם לעדכן את `VAPID_SUBJECT` לכתובת המייל שלכם, למשל `mailto:you@example.com`.)*
+
+4. הריצו את המיגרציות על מסד הנתונים המרוחק (`0001_init.sql`, `0002_push.sql`, `0003_cloud_feeds.sql`):
+   ```bash
+   npm run db:migrate:remote
+   ```
+
+5. הגדירו את סודות ה־Worker (נשמרים מוצפנים ב־Cloudflare בלבד ולא בקוד):
+   ```bash
+   # 1. בחרו טוקן סנכרון אישי חזק (למשל באמצעות node):
+   node -e "console.log('tpp_' + require('crypto').randomBytes(24).toString('base64url'))"
+   npx wrangler secret put SYNC_TOKEN
+
+   # 2. צרו מפתחות VAPID עבור התראות Push:
+   npm run vapid:gen
+   npx wrangler secret put VAPID_PUBLIC_KEY
+   npx wrangler secret put VAPID_PRIVATE_KEY
+
+   # 3. מפתח הצפנה (AES-256-GCM) עבור שמירת קישור לוח השנה של מודל:
+   node -e "console.log(require('crypto').randomBytes(32).toString('base64url'))"
+   npx wrangler secret put FEED_ENCRYPTION_KEY
+   ```
+
+6. פרסו את ה־Worker ואת אפליקציית ה־PWA:
+   ```bash
+   npm run deploy
+   ```
+   בסיום הפריסה Wrangler ידפיס את הכתובת האישית שלכם, למשל:
+   `https://technion-plus-cloud.<your-subdomain>.workers.dev`
+   בנוסף, יופעל אוטומטית ה־Cron Trigger (`*/30 * * * *`) לסנכרון מודל והתראות דדליין כל 30 דקות.
+
+### אופציונלי: חיבור דומיין אישי (Custom Domain)
+
+אם יש לכם דומיין המנוהל באותו חשבון Cloudflare, הסירו את ההערה מבלוק `routes` ב־`cloud/wrangler.jsonc` והחליפו לכתובת הרצויה:
+
+```jsonc
+"routes": [
+  {
+    "pattern": "technionpp.yourdomain.com",
+    "custom_domain": true
+  }
+],
+```
+
+הריצו שוב `npm run deploy` — Cloudflare יצור אוטומטית את רשומת ה־DNS ותעודת ה־SSL עבור הדומיין שלכם.
+
+## חיבור התוסף והנייד (PWA + QR)
+
+1. פתחו את **הגדרות** התוסף בדפדפן ← **סנכרון לענן (Cloudflare)**.
+2. סמנו **הפעל סנכרון לענן**, הזינו את כתובת ה־Worker שלכם (מ־שלב 6) ואת ה־`SYNC_TOKEN` שבחרתם, ולחצו **שמור שינויים** ← **בדיקת חיבור** ← **סנכרן עכשיו**.
+3. לחיבור מהיר בנייד בלי להקליד את הטוקן: לחצו על **הצג קוד QR לנייד** בהגדרות התוסף וסרקו אותו במצלמת הטלפון (או דרך כפתור **סריקת קוד QR** במסך ההתחברות של האפליקציה).
+
+### התקנת האפליקציה והתראות בנייד
+
+- **Android (Chrome / Edge / Brave):** פתחו את כתובת ה־Worker שלכם ← התחברו (או סרקו QR) ← ב**סטטוס והגדרות** לחצו על **התקן אפליקציה** ← **הפעל התראות במכשיר זה**.
+- **iOS / iPadOS (Safari 16.4+):** פתחו את כתובת ה־Worker שלכם ב־**Safari** ← לחצו **Share** ← **הוסף למסך הבית (Add to Home Screen)** ← פתחו את האפליקציה **מתוך מסך הבית** ← סרקו QR או הדביקו טוקן ← ב**סטטוס והגדרות** לחצו על **הפעל התראות במכשיר זה**.
 
 ## פיתוח והרצה מקומית
 
-```powershell
+```bash
 cd cloud
 npm install
-Copy-Item .dev.vars.example .dev.vars
+cp .dev.vars.example .dev.vars
 npm run vapid:gen
-# העתיקו את VAPID_PUBLIC_KEY ו-VAPID_PRIVATE_KEY מתוך הפלט לתוך .dev.vars
+# העתיקו את VAPID_PUBLIC_KEY ו-VAPID_PRIVATE_KEY לתוך .dev.vars
+# והגדירו FEED_ENCRYPTION_KEY אקראי (32 בתים base64url) ב-.dev.vars
 npm run icons
 npm run db:migrate:local
 npm run typecheck
 npm run dev
 ```
 
-ברירת המחדל של הטוקן המקומי ב־`.dev.vars` היא `dev-token-change-me`.
-
-## פריסה ל־Cloudflare
-
-1. התחברו ל־Cloudflare עם Wrangler:
-   ```powershell
-   npx wrangler login
-   ```
-2. (אם טרם נוצר מסד נתונים) צרו מסד D1 ועדכנו את `database_id` ב־`wrangler.jsonc`:
-   ```powershell
-   npx wrangler d1 create technion-plus-db
-   ```
-3. הריצו את המיגרציות על מסד הנתונים המרוחק (`0001_init.sql`, `0002_push.sql`, `0003_cloud_feeds.sql`):
-   ```powershell
-   npm run db:migrate:remote
-   ```
-4. הגדירו את סודות ה־Worker (טוקן סנכרון, מפתחות VAPID, ומפתח הצפנה להזנת Moodle):
-   ```powershell
-   npx wrangler secret put SYNC_TOKEN
-   npm run vapid:gen
-   npx wrangler secret put VAPID_PUBLIC_KEY
-   npx wrangler secret put VAPID_PRIVATE_KEY
-   node -e "console.log(require('crypto').randomBytes(32).toString('base64url'))"
-   npx wrangler secret put FEED_ENCRYPTION_KEY
-   ```
-   (משתנה `VAPID_SUBJECT` כבר מוגדר תחת `vars` ב־`wrangler.jsonc` כ־`mailto:admin@danprav.me`.)
-5. פרסו את ה־Worker ואת אפליקציית ה־PWA:
-   ```powershell
-   npm run deploy
-   ```
-
-Cloudflare יחבר אוטומטית את הדומיין `technionpp.danprav.me` ואת ה־Cron Trigger (`*/30 * * * *`) לבדיקת דדליינים קרובים כל 30 דקות.
-הזינו את הכתובת `https://technionpp.danprav.me` ואת ה־`SYNC_TOKEN` בהגדרות של תוסף Technion++ בדפדפן.
-
-## התקנת האפליקציה (PWA) והתראות בנייד
-
-### Android (Chrome / Edge / Brave)
-1. פתחו את `https://technionpp.danprav.me` בדפדפן והתחברו עם הטוקן האישי.
-2. במסך **סטטוס והגדרות**, לחצו על **התקן אפליקציה** (או מתפריט הדפדפן ⋮ ← **התקן אפליקציה** / **הוסף למסך הבית**).
-3. לחצו על **הפעל התראות במכשיר זה** ואשרו הרשאה.
-
-### iOS / iPadOS (Safari 16.4+)
-1. פתחו את `https://technionpp.danprav.me` בדפדפן **Safari** והתחברו עם הטוקן האישי.
-2. לחצו על כפתור השיתוף (**Share**) בתחתית המסך ← **הוסף למסך הבית** (**Add to Home Screen**).
-3. פתחו את האפליקציה **מתוך מסך הבית**, היכנסו ל**סטטוס והגדרות**, ולחצו על **הפעל התראות במכשיר זה**.
+ברירת המחדל של הטוקן המקומי ב־`.dev.vars.example` היא `dev-token-change-me`.

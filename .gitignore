@@ -8,6 +8,7 @@ extension/source.zip
 .wrangler/
 .dev.vars
 *.dev.vars
+cloud/wrangler.jsonc
 
 # Personal extension backups & credentials (NEVER commit)
 technion-plus-backup*.json

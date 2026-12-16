@@ -3,23 +3,25 @@
   "name": "technion-plus-cloud",
   "main": "src/index.ts",
   "compatibility_date": "2025-04-01",
-  "routes": [
-    {
-      "pattern": "technionpp.danprav.me",
-      "custom_domain": true
-    }
-  ],
+  // By default, deploys to your free https://technion-plus-cloud.<your-subdomain>.workers.dev URL.
+  // Optional: uncomment `routes` below to attach your own domain managed on Cloudflare:
+  // "routes": [
+  //   {
+  //     "pattern": "technionpp.yourdomain.com",
+  //     "custom_domain": true
+  //   }
+  // ],
   "triggers": {
     "crons": ["*/30 * * * *"]
   },
   "vars": {
-    "VAPID_SUBJECT": "mailto:admin@danprav.me"
+    "VAPID_SUBJECT": "mailto:you@example.com"
   },
   "d1_databases": [
     {
       "binding": "DB",
       "database_name": "technion-plus-db",
-      "database_id": "696968c0-a84e-4962-a9fd-c093547ef898",
+      "database_id": "REPLACE_WITH_D1_ID",
       "migrations_dir": "migrations"
     }
   ],
