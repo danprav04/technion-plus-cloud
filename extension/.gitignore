@@ -1,0 +1,13 @@
+# Current workspace
+/.idea/workspace.xml
+
+# Dependency directorie
+/node_modules/
+
+# Build output
+/dist/
+dist.zip
+source.zip
+
+# Copilot stuff
+/.idea/copilot*

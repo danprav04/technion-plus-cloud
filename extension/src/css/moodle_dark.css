@@ -1,0 +1,686 @@
+html[tplus-darkMode] {
+	:scope:not([tplus-colours]) {
+		--a_color: initial !important;
+		--a_hover_color: initial !important;
+		--a_navlink: initial !important;
+		--a_hover_navlink: initial !important;
+		--navbar_bottom: initial !important;
+		--navbar_bg: initial !important;
+		--dark_bg: initial !important;
+		--calendar_today: initial !important;
+		--navbar_text: initial !important;
+		--shadow: initial !important;
+	}
+
+	body {
+		color: #eee !important;
+		/*background-size: 400px 400px;
+    background-image: repeating-linear-gradient(45deg, rgb(0,0,0,0.7), rgb(0,0,0,0.9), rgb(0,0,0,0.7), rgb(0,0,0,0.9), rgb(0,0,0,0.7)) !important;
+    */
+		background-color: #070707 !important;
+	}
+
+	.btn {
+		color: #eee;
+	}
+
+	.iconset {
+		background-color: #0002;
+	}
+
+	.fpstartwrap .iconset div {
+		background-color: #0002;
+		border: #0002;
+	}
+
+	.iconset a.iconbtn {
+		color: var(--a_navlink);
+	}
+
+	.iconset a.iconbtn:hover {
+		color: var(--a_hover_navlink);
+	}
+
+	.drawer {
+		background-color: var(--dark_bg);
+	}
+
+	.drawerheader {
+		background-color: #fff1;
+	}
+
+	div#learnrpage {
+		background-color: rgb(255, 255, 255, 0.05); /*var(--dark_bg);*/
+		border: 0;
+		border-radius: 4px;
+	}
+
+	.headerbkg > .customimage {
+		background-image: none !important;
+	}
+
+	#page-footer {
+		background-color: rgb(0, 0, 0, 0.6) !important;
+		border-top: 1px solid #262626 !important;
+		border-image: linear-gradient(to right, transparent 5%, var(--navbar_bg), transparent 95%) 1;
+		/*box-shadow: 0 -5px 4px -4px rgb(255,255,255,0.5);*/
+	}
+
+	#page div#learningcontent {
+		position: relative;
+		margin-top: 0;
+		padding: 2rem !important;
+		background-color: #070707 !important;
+	}
+
+	h5.card-title {
+		margin: -1.25rem -1.25rem 0.75rem;
+		border-bottom: 1px solid;
+		border-radius: 8px !important;
+		border-image: linear-gradient(to left, transparent 5%, #acb3b8, transparent 95%) 1;
+	}
+
+	.card-body,
+	.userprofile .profile_tree section {
+		border: inherit !important;
+		border-radius: 4px;
+	}
+
+	.card,
+	#page-enrol-users #filterform,
+	.que .history,
+	.userprofile .profile_tree section,
+	.groupinfobox,
+	.well,
+	.box.progress_bar,
+	.message-app .list-group {
+		background-color: rgb(255, 255, 255, 0.05) !important;
+	}
+
+	section#region-main {
+		border: 0 !important;
+	}
+
+	.card-body a,
+	section#region-main a,
+	.activity-navigation a,
+	.breadcrumb a {
+		color: var(--a_color);
+	}
+
+	.card-body a:hover,
+	section#region-main a:hover,
+	.activity-navigation a:hover {
+		color: var(--a_hover_color);
+	}
+
+	div#topofscroll.main-inner,
+	#page .main-inner-wrapper .main-inner,
+	#page.drawers .main-inner,
+	#page.drawer .bg-white,
+	#region-main,
+	.page-header-headings,
+	.activity-item,
+	.navigation,
+	.filter-group,
+	.bg-white,
+	.activity-availability,
+	.path-grade-report-user .user-report-container,
+	.grade-report-user .user-report-container,
+	.path-grade-report-user .user-grade,
+	.grade-report-user .user-grade,
+	.path-grade-report-user .user-grade th.category,
+	.grade-report-user .user-grade th.category,
+	.path-grade-report-user .user-grade td.item,
+	.grade-report-user .user-grade td.item,
+	.path-grade-report-user .user-grade th.column-itemname:not(.header, .category, .baggt, .baggb),
+	.grade-report-user .user-grade th.column-itemname:not(.header, .category, .baggt, .baggb),
+	.path-grade-report-user .user-grade .column-itemname.baggt,
+	.path-grade-report-user .user-grade .column-itemname.baggb,
+	.grade-report-user .user-grade .column-itemname.baggt,
+	.grade-report-user .user-grade .column-itemname.baggb,
+	.path-grade-report-user .user-grade thead th,
+	.grade-report-user .user-grade thead th,
+	.path-grade-report-user .user-grade .column-contributiontocoursetotal,
+	.path-grade-report-user .user-grade .column-range,
+	.path-grade-report-user .user-grade .column-percentage,
+	.path-grade-report-user .user-grade .column-weight,
+	.path-grade-report-user .user-grade .b1l,
+	.grade-report-user .user-grade .b1l,
+	.path-grade-report-user .user-grade .baggt,
+	.path-grade-report-user .user-grade .baggb,
+	.grade-report-user .user-grade .baggt,
+	.grade-report-user .user-grade .baggb,
+	.path-mod-assign td.submissionnotgraded {
+		color: #eee;
+		background-color: rgb(255, 255, 255, 0.05) !important;
+	}
+
+	.moodle-dialogue-base .moodle-dialogue-wrap,
+	.fp-content .fp-upload-form,
+	.moodle-dialogue-base .moodle-dialogue-wrap .moodle-dialogue-hd.yui3-widget-hd,
+	.file-picker .fp-content {
+		color: #eee !important;
+		background-color: rgb(30, 30, 30, 1) !important;
+	}
+
+	.categoryname {
+		color: #ccc !important;
+	}
+
+	.qn-question {
+		background-color: #165179 !important;
+	}
+
+	#page-mod-questionnaire-complete td.notanswered,
+	#page-mod-questionnaire-preview td.notanswered,
+	#page-mod-questionnaire-complete .c0,
+	#page-mod-questionnaire-preview .c0,
+	#page-mod-questionnaire-print .c0,
+	#page-mod-questionnaire-report .individual .c0,
+	#page-mod-questionnaire-myreport .individual .c0 {
+		background-color: #393939;
+	}
+
+	.qn-info,
+	.surveyPage,
+	#page-mod-questionnaire-complete .c1,
+	#page-mod-questionnaire-preview .c1,
+	#page-mod-questionnaire-print .c1,
+	#page-mod-questionnaire-report .individual .c1,
+	#page-mod-questionnaire-myreport .individual .c1 {
+		background-color: #5f5f5f;
+	}
+
+	#page-mod-questionnaire-complete .raterow:hover,
+	#page-mod-questionnaire-preview .raterow:hover {
+		background-color: var(--calendar_today);
+	}
+
+	.section-item {
+		border: 0 !important;
+	}
+
+	.activity-item.indented {
+		margin: 0 !important;
+		border: 16px rgb(255, 255, 255, 0.05) !important;
+	}
+
+	.navigation {
+		border: 0 !important;
+	}
+
+	.nav-link,
+	.navbar a:not(.dropdown-item),
+	a.nav-link,
+	.navbar a .usertext {
+		color: #fff !important;
+	}
+
+	a.nav-link.active {
+		border-bottom-color: var(--navbar_bottom);
+	}
+
+	.nav-link:hover,
+	.navbar a:hover:not(.dropdown-item),
+	a.nav-link:hover,
+	.navbar a:hover .usertext {
+		color: var(--a_hover_navlink) !important;
+	}
+
+	a.navbar-brand {
+		font-weight: 600;
+	}
+
+	.coursecontrols .editcogbutton:first-child {
+		border-left: 1px solid rgb(255, 255, 255, 0.1);
+		margin-left: 20px;
+	}
+
+	:scope[tplus-colours] nav.navbar,
+	:scope[tplus-colours] nav.navbar.fixed-top.custom-color,
+	:scope[tplus-colours] nav.navbar.navbar-dark.bg-dark,
+	:scope[tplus-colours] nav.navbar.navbar-dark.bg-primary {
+		border-bottom: 0 solid var(--navbar_bottom);
+		box-shadow: 0 0 4px 4px rgb(0, 0, 0, 0.5) !important;
+		background-color: var(--navbar_bg) !important;
+	}
+
+	.navbar .nav-item {
+		line-height: 1 !important;
+	}
+
+	.course-content .section {
+		background-color: unset !important;
+		border-radius: 0 0 4px 4px;
+	}
+
+	.course-content ul.topics li.section .content,
+	.course-content ul.weeks li.section .content {
+		/*background-color: #181818 !important;*/
+		padding-bottom: 8px !important;
+	}
+
+	.course-content ul li.section.hidden .content {
+		background-color: #777 !important;
+	}
+
+	.path-mod .activity-header:not(:empty) {
+		background-color: unset;
+	}
+
+	.section li.activity:not(.modtype_label):hover {
+		background-color: var(--calendar_today) !important;
+	}
+
+	.path-grade-report-user .user-grade tbody tr:hover,
+	.grade-report-user .user-grade tbody tr:hover {
+		background-color: var(--calendar_today) !important;
+	}
+
+	.section li.activity,
+	.activity-item:not(.activityinline) {
+		border-color: #fff1 !important;
+		/*border: 0 !important;*/
+	}
+
+	.section li.activity:not(.modtype_label):nth-of-type(odd),
+	.generaltable tbody tr:nth-of-type(odd) {
+		background-color: rgb(0, 0, 0, 0.3);
+	}
+
+	.generaltable tbody tr:nth-of-type(even) {
+		background-color: rgb(0, 0, 0, 0.2);
+	}
+
+	.generaltable tbody tr:hover {
+		background-color: var(--calendar_today) !important;
+	}
+
+	.section .activity .contentwithoutlink,
+	.section .activity .activityinstance {
+		padding: 4px;
+		min-height: 1rem !important;
+	}
+
+	.summary span {
+		color: #ccc !important;
+	}
+
+	.calendar_event_course,
+	.calendar_event_user {
+		background-color: rgb(0, 0, 0, 0.4) !important;
+	}
+
+	.minicalendar .today {
+		background-color: var(--calendar_today);
+		font-weight: 600;
+	}
+
+	.minicalendar .calendar-controls {
+		padding: 2px 12px;
+		background-color: var(--navbar_bg);
+		border-radius: 1rem;
+		margin-bottom: 2px;
+	}
+
+	h3.popover-header {
+		color: #0c0c0c;
+	}
+
+	.popover-region-container,
+	.popover-region-footer-container {
+		background-color: #0c0c0c !important;
+	}
+
+	.popover-region-container * {
+		border-color: #555555 !important;
+	}
+
+	.popover-region-toggle::after {
+		border-bottom-color: #0c0c0c !important;
+	}
+
+	#page-mod-quiz-view table.quizattemptsummary tr.bestrow td {
+		border-color: #000 !important;
+		background-color: #111 !important;
+	}
+
+	.activity-navigation {
+		background-color: var(--dark_bg) !important;
+		border: 0 !important;
+	}
+
+	.table th,
+	table.collection th,
+	table.flexible th,
+	.generaltable th,
+	.table td,
+	table.collection td,
+	table.flexible td,
+	.generaltable td {
+		border-color: rgb(255, 255, 255, 0.2) !important;
+		color: #eee;
+	}
+
+	.table thead th,
+	table.collection thead th,
+	table.flexible thead th,
+	.generaltable thead th {
+		background-color: #111 !important;
+		color: #eee !important;
+	}
+
+	table.quizreviewsummary td.cell {
+		background-color: rgb(0, 0, 0, 0.2) !important;
+	}
+
+	table.quizreviewsummary th.cell {
+		background-color: rgb(0, 0, 0, 0.55) !important;
+	}
+
+	.alert-info,
+	#page-admin-index .releasenoteslink,
+	#adminsettings .form-overridden,
+	.que .formulation,
+	.que .info {
+		color: #ccc !important;
+		background-color: rgb(0, 0, 0, 0.4) !important;
+		border-color: #000 !important;
+	}
+
+	.form-control:disabled,
+	.form-control[readonly] {
+		background-color: #353535 !important;
+		color: #ccc;
+	}
+
+	.answer input[type="radio"]:checked + label {
+		color: #fff !important;
+		font-weight: 700;
+	}
+
+	.forumpost {
+		border-color: #555555 !important;
+	}
+
+	.path-mod-quiz #mod_quiz_navblock .qnbutton {
+		background-color: rgb(0, 0, 0, 0.5) !important;
+	}
+
+	.calendar_filters span .icon {
+		color: #0c0c0c !important;
+	}
+
+	.navbar .btn-secondary {
+		background-color: var(--dark_bg) !important;
+		border-color: transparent !important;
+		opacity: 0.8;
+		padding: 0.4rem 0.8rem !important;
+	}
+
+	:not(.navbar) .btn-secondary {
+		color: var(--dark_bg) !important;
+	}
+
+	.navbar .btn-secondary:hover {
+		opacity: 1;
+	}
+
+	.fa-cogs {
+		color: #eee !important;
+	}
+
+	div.qtext img[width],
+	#equationview,
+	.mathExpression,
+	.MathJax_Preview img,
+	img.CToWUd {
+		background-color: #e6e6e6 !important;
+		border: 2px solid #e6e6e6 !important;
+	}
+
+	.mathExpression *,
+	.mathExpression {
+		color: #0c0c0c !important;
+	}
+
+	nav .list-group-item:hover:not(.active) {
+		background-color: #444 !important;
+	}
+
+	nav .list-group-item.active {
+		background-color: var(--navbar_bg) !important;
+		border-color: var(--navbar_bg) !important;
+	}
+
+	nav .list-group-item.event-list-item a {
+		color: #0c0c0c !important;
+	}
+
+	/* other lists */
+	.list-group-item {
+		background-color: rgb(0, 0, 0, 0.3);
+	}
+
+	#nav-drawer {
+		background-color: var(--dark_bg) !important;
+		background-image: linear-gradient(to bottom, rgb(0, 0, 0, 0.4), rgb(0, 0, 0, 0.4));
+		box-shadow: var(--shadow);
+	}
+
+	.nav-tabs .nav-link.active,
+	.moremenu .nav-link.active {
+		background-color: var(--navbar_bg) !important;
+		border-color: var(--navbar_bottom) !important;
+	}
+
+	.nav-tabs,
+	.nav-tabs .nav-link:hover {
+		border-color: var(--navbar_bottom) !important;
+		background-color: var(--dark_bg) !important;
+	}
+
+	.secondary-navigation .navigation {
+		border-color: #fff;
+		background-color: var(--dark_bg) !important;
+	}
+
+	a.left.carousel-control .fa-chevron-left,
+	a.right.carousel-control .fa-chevron-right {
+		transform: rotate(180deg);
+		border-radius: 35px;
+		background-color: rgb(0, 0, 0, 0.5);
+		padding: 5px;
+		color: rgb(255, 255, 255, 0.8) !important;
+		font-size: 21px !important;
+		width: 31px;
+		margin: 2px 0;
+		text-align: center;
+	}
+
+	a.left.carousel-control .fa-chevron-left:hover,
+	a.right.carousel-control .fa-chevron-right:hover {
+		color: var(--a_color) !important;
+		background-color: rgb(0, 0, 0, 0.8);
+	}
+
+	.carousel-item div {
+		border-radius: 4px;
+	}
+
+	.btn.btn-primary,
+	.btn.btn-primary:link,
+	.btn.btn-primary:visited,
+	a#blocksliderbutton:visited,
+	a#blocksliderbutton:link {
+		background-color: var(--navbar_bg) !important;
+		border-color: var(--navbar_bg) !important;
+	}
+
+	.btn.btn-primary:hover,
+	.btn.btn-primary:focus,
+	a#blocksliderbutton:hover,
+	a#blocksliderbutton:focus {
+		background-color: var(--dark_bg) !important;
+		border-color: #000 !important;
+	}
+
+	#page-header .card {
+		/*border-width: 2px;*/
+		box-shadow: var(--shadow);
+	}
+
+	#page-header .card-body {
+		border: 0;
+	}
+
+	#page-header a:not(:hover) h1 {
+		color: #eee;
+	}
+
+	.fp-iconview .fp-thumbnail {
+		border-color: transparent !important;
+	}
+
+	.fp-iconview .fp-thumbnail img {
+		border-color: #6b6e70 !important;
+	}
+
+	.fp-iconview .fp-filename-field .fp-filename {
+		background: #000000 !important;
+		text-align: center !important;
+		padding-left: 0 !important;
+	}
+
+	div#blockslider {
+		background-color: #000 !important;
+		border-color: rgb(255, 255, 255, 0.1) !important;
+		margin-bottom: 1rem;
+	}
+
+	div.modal-content {
+		background-color: #121212 !important;
+	}
+
+	.page-item.active .page-link {
+		background-color: var(--navbar_bottom) !important;
+		border-color: var(--navbar_bottom) !important;
+		color: #fff !important;
+	}
+
+	.pagination .page-item:not(.active) .page-link {
+		background-color: #111 !important;
+		border-color: rgb(255, 255, 255, 0.2) !important;
+		color: #eee !important;
+	}
+
+	.pagination .page-link:hover,
+	.pagination .page-link:focus {
+		background-color: #333 !important;
+		color: #fff !important;
+	}
+
+	.message-app.drawer {
+		color: #0c0c0d;
+	}
+
+	.message-app {
+		background-color: #070707 !important;
+	}
+
+	.card.tplus_block {
+		border-color: transparent;
+		color: #eee;
+	}
+
+	a.tplus_download,
+	a.tplus_download_light {
+		color: #111 !important;
+	}
+
+	.custom-control-input:checked ~ .custom-control-label::before {
+		border-color: var(--navbar_bottom);
+		background-color: var(--navbar_bottom);
+	}
+
+	#coursecontentcollapseid15 .tplus_main_actions.tplus_course_actions > div {
+		background-color: #0004;
+		padding: 8px;
+		border-radius: 8px;
+		border: 1px solid #fff2;
+	}
+
+	.hsuforum-thread {
+		background-color: #121212;
+	}
+
+	.box.progress_bar .progress {
+		padding: 1px;
+	}
+
+	::-webkit-scrollbar {
+		width: 14px;
+	}
+
+	::-webkit-scrollbar-track {
+		/*background: #222;*/
+		background: var(--dark_bg) !important;
+	}
+
+	::-webkit-scrollbar-thumb {
+		background: var(--navbar_bottom) linear-gradient(#fff6, #fff6) !important;
+		/*border: solid #222;*/
+		border: solid var(--dark_bg) !important;
+		border-width: 3px;
+		border-radius: 5px;
+	}
+
+	::-webkit-scrollbar-thumb:hover {
+		background: #909090cc;
+		background: var(--navbar_bottom) linear-gradient(#fff8, #fffa) !important;
+	}
+
+	::-webkit-scrollbar-thumb:active {
+		background: #b0b0b0cc;
+		background: var(--navbar_bottom) linear-gradient(#fffc, #fffe) !important;
+	}
+
+	.content-item-container .content-item-footer .timestamp {
+		color: #aaa;
+	}
+
+	.content-item-container.unread {
+		background-color: var(--dark_bg);
+	}
+
+	.content-item-container.unread:hover {
+		background-color: #333;
+	}
+
+	.content-item-container.selected {
+		background-color: var(--navbar_bg);
+		border-color: var(--navbar_bg);
+	}
+
+	.card,
+	.card-body,
+	.courseindex .courseindex-item .courseindex-link,
+	.courseindex .courseindex-item .courseindex-chevron {
+		color: #ddd !important;
+	}
+
+	.activity-details {
+		background-color: var(--navbar_bg) !important;
+	}
+
+	.path-mod .activity-dates .date-item {
+		color: #aaa !important;
+	}
+
+	.path-mod-assign td.submissiongraded,
+	.path-mod-assign td.submissionstatussubmitted,
+	.path-mod-assign td.earlysubmission {
+		color: #111 !important;
+	}
+}

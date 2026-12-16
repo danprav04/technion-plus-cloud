@@ -1,0 +1,122 @@
+<!doctype html>
+<html dir="rtl" lang="he">
+	<head>
+		<meta charset="utf-8" />
+		<title>יומן שינויים</title>
+		<link rel="stylesheet" href="../css/release_notes.css" type="text/css" />
+	</head>
+	<body>
+		<header>
+			<div id="header_content">
+				<!--TODO: Update version in manifest.json and release date and the list of changes here.-->
+				<span id="date" hidden="hidden">2026-11-20</span>
+				<span id="title"></span>
+				<span id="logo">
+					<span class="TP_name">Technion<sup>++</sup></span>
+					<img src="../icons/technion_plus_plus/logo.svg" alt="לוגו טכניון++" />
+				</span>
+			</div>
+		</header>
+		<main>
+			<div style="text-align: center">
+				תוסף <span class="TP_name">Technion<sup>++</sup></span> שברשותך עודכן לגרסה האחרונה! דף זה מספק מידע
+				אודות השינויים בגרסה זו (<span dir="rtl">x.</span><span id="version_range"></span>) של התוסף.<br />
+				<small>
+					במידת הצורך, ניתן לפנות אל מפתח התוסף בכל עת דרך חלונית האודות של התוסף. <br />
+					אם אהבתם את השינויים, מוזמנים לתת כוכבים בדף של
+					<span class="TP_name">Technion<sup>++</sup></span>
+					בקטלוג התוספים של
+					<a
+						id="chromeStoreLink"
+						target="_blank"
+						href="https://chromewebstore.google.com/detail/technion-plus-plus/pfhjnidbfndnjhpcpfecngcigdjebemk"
+						>Chrome</a
+					>
+					או בקטלוג התוספים של
+					<a
+						id="firefoxStoreLink"
+						target="_blank"
+						href="https://addons.mozilla.org/en-GB/firefox/addon/technion-plus-plus/"
+						>FireFox</a
+					>.
+				</small>
+			</div>
+
+			<section>
+				<div class="section_name">
+					<img src="../icons/release_notes/added.svg" alt="פלוס ירוק" /> <span>חדש</span>
+				</div>
+				<div class="section_info">
+					<b>כללי</b><br />
+					<ul>
+						<!--						<li>לא נוסף דבר חדש בגרסה זו.</li>-->
+						<li>
+							נוספה התראה שקופצת כשנכנסים לעמוד איפוס סיסמה של החשבון הטכניוני שמזכירה לעדכן את הסיסמה
+							לטכניון בהגדרות התוסף אם משנים אותה.
+						</li>
+						<li>נוסף קישור לאאוטלוק בכרטיסיית קישורים שימושיים בתוסף.</li>
+						<li>נוספה אופציה להשאיר את הוובוורק מחובר אם פתוחה כרטיסיה שלו.</li>
+					</ul>
+					<small>אם יש לכם רעיונות לשיפור, אתם מוזמנים לפנות אליי.</small>
+				</div>
+			</section>
+			<section>
+				<div class="section_name">
+					<img src="../icons/release_notes/refresh.svg" alt="חץ מעגלי" /> <span>שונה ותוקן</span>
+				</div>
+				<div class="section_info">
+					<b>כללי</b><br />
+					<ul>
+						<li>עודכנו הקישורים למודל ולסאפ לשנה הנוכחית.</li>
+						<li>עודכנו שעות הפתיחה של העסקים והמסעדות בקמפוס.</li>
+						<li>עודכן עניין של חוסר בהירות בארגונית ובכרטיסיות המטלות בתוך התפריט הראשי של התוסף.</li>
+						<li>תוקנה ההתחברות האוטומטית לאאולוק ספציפית.</li>
+					</ul>
+					<b>מודל</b><br />
+					<ul>
+						<li>
+							ניתן כעת בקלות לשנות את הצבע במודל גם ללא מצב לילה. תיקונים בנושא בגרסה 4.7.3. תיקונים
+							נוספים בגרסה 4.7.4. ואף נוספים בגרסה 4.7.5.
+						</li>
+						<li>
+							כעת, כאשר מופעל הפילטר "זומים" בארגונית, מוסתרים גם אירועים בעלי המילה "סדנה" בכותרת (בנוסף
+							למילים "הרצאה" או "תרגול" שכבר הוסתרו).
+						</li>
+						<li>כל הלינקים נפתחים בחלון הנוכחי. דיי לקבצים הטיפשיים שפותחים חלון חדש!</li>
+					</ul>
+					<b>פנופטו</b><br />
+					<ul>
+						<li>נוספה הגדרה לכיבוי boost המהירות, כך שכעת ניתן להשתמש בכפתור shift כפי רצונכם.</li>
+						<li>כלל ההגדרות (קרי, תיבות הסימון) עבור לתת־תפריט, על מנת שהתפריט הראשי יהיה נקי יותר.</li>
+					</ul>
+				</div>
+			</section>
+			<section>
+				<div class="section_name">
+					<img src="../icons/release_notes/removed.svg" alt="סמל אין כניסה" /> <span>בוטל</span>
+				</div>
+				<div class="section_info">
+					<b>כללי</b><br />
+					<ul>
+						<li>לא היה מה להסיר :shrug:</li>
+					</ul>
+				</div>
+			</section>
+			<section>
+				<div class="section_name">
+					<img src="../icons/release_notes/bug.svg" alt="באגים ידועים" /> <span>באגים ידועים</span>
+				</div>
+				<div class="section_info">
+					<ul>
+						<li>
+							לא ניתן לראות את ההיסטוגרמות מצ'יזפורק בסאפ הרגיל. כן ניתן לראות אותן אם מגיעים לסאפ דרך
+							קישור ישיר לקורס (למשל מפירוט על הקורס באתר צ'יזפורק). זה לא ניתן לתיקון כרגע עקב מגבלות עם
+							אופן הפעולה הנוכחי של הסאפ.
+						</li>
+					</ul>
+				</div>
+			</section>
+		</main>
+		<script type="module" src="../js/release_notes.js"></script>
+	</body>
+</html>
