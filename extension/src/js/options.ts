@@ -190,6 +190,7 @@ async function saveData() {
 		customLink = (document.getElementById("custom_link") as HTMLInputElement).value,
 		cloudSyncEnabled = (document.getElementById("cloud_sync_enabled") as HTMLInputElement).checked,
 		cloudAutonomousMoodle = (document.getElementById("cloud_autonomous_moodle") as HTMLInputElement).checked,
+		gradesAutoSync = (document.getElementById("grades_auto_sync") as HTMLInputElement).checked,
 		cloudSyncUrlEl = document.getElementById("cloud_sync_url") as HTMLInputElement,
 		cloudSyncUrl = cloudSyncUrlEl.value.trim().replace(/\/+$/, ""),
 		cloudSyncToken = (document.getElementById("cloud_sync_token") as HTMLInputElement).value.trim(),
@@ -231,6 +232,7 @@ async function saveData() {
 		custom_link: customLink,
 		cloud_sync_enabled: cloudSyncEnabled,
 		cloud_autonomous_moodle: cloudAutonomousMoodle,
+		grades_auto_sync: gradesAutoSync,
 		cloud_sync_url: cloudSyncUrl,
 		cloud_sync_token: cloudSyncToken,
 	});
@@ -276,6 +278,7 @@ async function loadData() {
 		custom_link: "",
 		cloud_sync_enabled: false,
 		cloud_autonomous_moodle: true,
+		grades_auto_sync: true,
 		cloud_sync_url: "",
 		cloud_sync_token: "",
 		cloud_sync_last: null,
@@ -309,6 +312,7 @@ async function loadData() {
 	(document.getElementById("cloud_sync_enabled") as HTMLInputElement).checked = storageData.cloud_sync_enabled;
 	(document.getElementById("cloud_autonomous_moodle") as HTMLInputElement).checked =
 		storageData.cloud_autonomous_moodle;
+	(document.getElementById("grades_auto_sync") as HTMLInputElement).checked = storageData.grades_auto_sync;
 	(document.getElementById("cloud_sync_url") as HTMLInputElement).value = storageData.cloud_sync_url;
 	(document.getElementById("cloud_sync_token") as HTMLInputElement).value = storageData.cloud_sync_token;
 	updateDashboardLink(storageData.cloud_sync_url);

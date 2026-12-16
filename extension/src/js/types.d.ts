@@ -86,6 +86,9 @@ type StorageData = {
 
 	// --- Misc. Utilities ---
 	grades: CalculatorCourse[];
+	grades_auto_sync: boolean;
+	grades_sync_last: GradesSyncStatus | null;
+	grades_points_cache: {[key: string]: number};
 	webwork_keepalive: boolean;
 	sap_hist: boolean;
 	dl_current: number;
@@ -178,6 +181,20 @@ type HWAssignment = {
 };
 
 type Semester = "חורף" | "אביב" | "קיץ";
+
+type GradesSyncStatus = {
+	at: number;
+	ok: boolean;
+	error: string | null;
+	totalCourses: number;
+	gradedCourses: number;
+	added: number;
+	updated: number;
+};
+
+type GradesSyncResult = GradesSyncStatus & {
+	changed: boolean;
+};
 
 type CalculatorCourse = {
 	id: string;

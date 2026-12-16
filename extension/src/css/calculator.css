@@ -381,11 +381,13 @@ body tr.animate td {
 }
 
 #buttons input[type="button"],
+#buttons button,
 #buttons label {
 	display: block;
 	width: 100%;
 	margin: 10px 0;
 	padding: 12px 18px;
+	font-family: "Segoe UI", arial, sans-serif;
 	font-size: 16px;
 	font-weight: bold;
 	text-align: center;
@@ -405,6 +407,7 @@ body tr.animate td {
 }
 
 #buttons input[type="button"]:hover,
+#buttons button:hover:not(:disabled),
 #buttons label:hover {
 	background-color: var(--button-default-hover-bg);
 	border-color: var(--button-default-hover-border);
@@ -412,14 +415,37 @@ body tr.animate td {
 }
 
 #buttons input[type="button"]:focus,
+#buttons button:focus,
 #buttons label:focus {
 	background-color: var(--button-default-hover-bg);
 	border-color: var(--button-default-hover-border);
 }
 
 #buttons input[type="button"]:active,
+#buttons button:active:not(:disabled),
 #buttons label:active {
 	transform: translateY(0);
+}
+
+#buttons button:disabled {
+	opacity: 0.65;
+	cursor: wait;
+}
+
+.pull_grades_status {
+	margin: 4px 0 8px;
+	font-size: 13px;
+	font-weight: 600;
+	text-align: center;
+	min-height: 1em;
+}
+
+.pull_grades_status.ok {
+	color: var(--status-success);
+}
+
+.pull_grades_status.err {
+	color: var(--status-danger);
 }
 
 input#delete_grades {
@@ -507,10 +533,19 @@ select {
 }
 
 [tplus="dm"] #buttons input[type="button"],
+[tplus="dm"] #buttons button,
 [tplus="dm"] #buttons label {
 	box-shadow:
 		0 4px 15px rgba(255, 255, 255, 0.05),
 		0 2px 5px rgba(0, 0, 0, 0.5);
+}
+
+[tplus="dm"] .pull_grades_status.ok {
+	color: #4cd964;
+}
+
+[tplus="dm"] .pull_grades_status.err {
+	color: #ff6b6b;
 }
 
 [tplus="dm"] input[type="checkbox"]:hover,

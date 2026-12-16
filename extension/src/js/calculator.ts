@@ -640,6 +640,59 @@ function setUpButtons() {
 		input.click();
 	});
 
+	document.getElementById("pull_grades")?.addEventListener("click", async () => {
+		const pullBtn = document.getElementById("pull_grades") as HTMLButtonElement;
+		const statusEl = document.getElementById("pull_grades_status") as HTMLDivElement | null;
+		const defaultText = "משוך ציונים מפורטל הציונים";
+		pullBtn.disabled = true;
+		pullBtn.textContent = "מושך ציונים...";
+		if (statusEl) {
+			statusEl.textContent = "";
+			statusEl.classList.remove("ok", "err");
+		}
+		try {
+			const result = (await chrome.runtime.sendMessage({
+				mess_t: "TE_grades_sync_now",
+				allowLoginTab: true,
+				reason: "calculator",
+			})) as GradesSyncResult | undefined;
+
+			if (result?.ok) {
+				await renderAllCourses();
+				if (statusEl) {
+					statusEl.textContent = `נמשכו ${result.gradedCourses} ציונים (נוספו ${result.added}, עודכנו ${result.updated})`;
+					statusEl.classList.add("ok");
+				}
+			} else if (statusEl) {
+				let msg = "שגיאה במשיכת ציונים מפורטל הציונים.";
+				if (result?.error === "login_required" || result?.error === "not_logged_in") {
+					msg =
+						"נדרשת התחברות לפורטל הציונים — הגדירו פרטי התחברות בהגדרות התוסף או התחברו ל־grades.technion.ac.il.";
+				} else if (result?.error === "login_timeout") {
+					msg =
+						"ההתחברות האוטומטית לפורטל הציונים נכשלה או פג הזמן שלה. אנא התחברו ידנית ל־grades.technion.ac.il ונסו שוב.";
+				} else if (result?.error === "timeout") {
+					msg = "פסק זמן בהתקשרות לפורטל הציונים.";
+				} else if (result?.error === "network") {
+					msg = "שגיאת רשת בהתקשרות לפורטל הציונים.";
+				} else if (result?.error) {
+					msg = `שגיאה במשיכת ציונים (${result.error}).`;
+				}
+				statusEl.textContent = msg;
+				statusEl.classList.add("err");
+			}
+		} catch (err) {
+			console.error("TPP: failed pulling grades from calculator —", err);
+			if (statusEl) {
+				statusEl.textContent = "שגיאה בתקשורת עם רקע התוסף.";
+				statusEl.classList.add("err");
+			}
+		} finally {
+			pullBtn.disabled = false;
+			pullBtn.textContent = defaultText;
+		}
+	});
+
 	document.getElementById("delete_grades")?.addEventListener("click", async () => {
 		const sureEh = confirm("האם אתה בטוח שברצונך למחוק את כל הציונים מזיכרון התוסף? פעולה זו אינה הפיכה!");
 		if (!sureEh) return;
