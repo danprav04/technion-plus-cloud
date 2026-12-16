@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import {
+	decodeGradesHtmlBuffer,
 	generateCalculatorCourseId,
 	mergePulledGrades,
 	normalizeGradeValue,
@@ -420,6 +421,213 @@ assert.equal(parseGradesCourseHtml(contentUngradedFixture), null);
 	assert.equal(res2.changed, false);
 	assert.equal(res2.added, 0);
 	assert.equal(res2.updated, 0);
+}
+
+// 7. decodeGradesHtmlBuffer: windows-1255 Hebrew decoding without U+FFFD replacement chars
+{
+	// Windows-1255 bytes for "חדוא 1ת" (0xE7 0xE3 0xE5 0xE0 0x20 0x31 0xFA)
+	const encoder = new TextEncoder();
+	const win1255CourseNameBytes = [0xe7, 0xe3, 0xe5, 0xe0, 0x20, 0x31, 0xfa];
+	const prefix = Array.from(
+		encoder.encode(
+			'<!DOCTYPE html><html><head><meta charset="windows-1255"></head><body><nav id="nav"><ul><li><a href="content.aspx?cID=67747" data-sem="01/2026" class="ga-course"><em>08</em> 1040012 '
+		)
+	);
+	const suffix = Array.from(encoder.encode("</a></li></ul></nav></body></html>"));
+	const htmlBytes = new Uint8Array([...prefix, ...win1255CourseNameBytes, ...suffix]);
+
+	// Without Content-Type charset (triggers UTF-8 -> U+FFFD / meta detection -> windows-1255)
+	const decodedNoHeader = decodeGradesHtmlBuffer(htmlBytes);
+	assert.equal(decodedNoHeader.includes("\uFFFD"), false);
+	const parsedWin1255 = parseGradesIndexHtml(decodedNoHeader);
+	assert.equal(parsedWin1255.loggedIn, true);
+	assert.equal(parsedWin1255.courses.length, 1);
+	assert.equal(parsedWin1255.courses[0].name, "חדוא 1ת");
+
+	// With explicit windows-1255 Content-Type header and no <meta>
+	const noMetaPrefix = Array.from(
+		encoder.encode(
+			'<!DOCTYPE html><html><body><nav id="nav"><ul><li><a href="content.aspx?cID=67748" data-sem="02/2026" class="ga-course"><em>23</em> 2340128 '
+		)
+	);
+	const noMetaBytes = new Uint8Array([...noMetaPrefix, ...win1255CourseNameBytes, ...suffix]);
+	const decodedWithHeader = decodeGradesHtmlBuffer(noMetaBytes, "text/html; charset=windows-1255");
+	assert.equal(decodedWithHeader.includes("\uFFFD"), false);
+	assert.equal(parseGradesIndexHtml(decodedWithHeader).courses[0].name, "חדוא 1ת");
+
+	// UTF-8 buffer remains intact
+	const utf8Bytes = encoder.encode("חשבון דיפרנציאלי ואינטגרלי");
+	assert.equal(decodeGradesHtmlBuffer(utf8Bytes, "text/html; charset=utf-8"), "חשבון דיפרנציאלי ואינטגרלי");
+}
+
+// 8. mergePulledGrades: SAP overlap superseding (AZEC, BZCC), U+FFFD repair, and selected re-verification
+{
+	const existing = [
+		// Pre-existing old equivalent course 01040036 (חורף 2023) with corrupted name and selected=true
+		{
+			id: generateCalculatorCourseId("01040036", 2023, "חורף"),
+			num: "01040036",
+			name: "\uFFFD\uFFFD\uFFFD\uFFFD 1",
+			points: 5,
+			binary: false,
+			grade: 60,
+			year: 2023,
+			semester: "חורף",
+			perm_ignored: false,
+			selected: true,
+		},
+		// Pre-existing old equivalent course 02340114 (חורף 2023)
+		{
+			id: generateCalculatorCourseId("02340114", 2023, "חורף"),
+			num: "02340114",
+			name: "\uFFFD\uFFFD\uFFFD\uFFFD \uFFFD\uFFFD\uFFFD\uFFFD\uFFFD",
+			points: 4,
+			binary: false,
+			grade: 72,
+			year: 2023,
+			semester: "חורף",
+			perm_ignored: false,
+			selected: false,
+		},
+		// Newer equivalent courses already imported earlier without overlap ignore
+		{
+			id: generateCalculatorCourseId("01040012", 2026, "אביב"),
+			num: "01040012",
+			name: 'חדו"א 1ת',
+			points: 5.5,
+			binary: false,
+			grade: 85,
+			year: 2026,
+			semester: "אביב",
+			perm_ignored: false,
+			selected: false,
+		},
+		{
+			id: generateCalculatorCourseId("02340128", 2026, "אביב"),
+			num: "02340128",
+			name: "מבוא למדעי המחשב",
+			points: 4,
+			binary: false,
+			grade: 90,
+			year: 2026,
+			semester: "אביב",
+			perm_ignored: false,
+			selected: false,
+		},
+	];
+
+	const pulled = [
+		{
+			id: generateCalculatorCourseId("01040036", 2023, "חורף"),
+			num: "01040036",
+			name: 'חדו"א 1מ (ישן)',
+			points: 5,
+			binary: false,
+			grade: 60,
+			year: 2023,
+			semester: "חורף",
+			perm_ignored: false,
+			selected: false,
+		},
+		{
+			id: generateCalculatorCourseId("02340114", 2023, "חורף"),
+			num: "02340114",
+			name: "מבוא למדעי המחשב ח",
+			points: 4,
+			binary: false,
+			grade: 72,
+			year: 2023,
+			semester: "חורף",
+			perm_ignored: false,
+			selected: false,
+		},
+		{
+			id: generateCalculatorCourseId("01040012", 2026, "אביב"),
+			num: "01040012",
+			name: 'חדו"א 1ת',
+			points: 5.5,
+			binary: false,
+			grade: 85,
+			year: 2026,
+			semester: "אביב",
+			perm_ignored: false,
+			selected: false,
+		},
+		{
+			id: generateCalculatorCourseId("02340128", 2026, "אביב"),
+			num: "02340128",
+			name: "מבוא למדעי המחשב",
+			points: 4,
+			binary: false,
+			grade: 90,
+			year: 2026,
+			semester: "אביב",
+			perm_ignored: false,
+			selected: false,
+		},
+		// Same-semester BZCC ("contains") test: 01040031 contains 01040030 in אביב 2026
+		{
+			id: generateCalculatorCourseId("01040031", 2026, "אביב"),
+			num: "01040031",
+			name: 'חדו"א 1מ מורחב',
+			points: 5.5,
+			binary: false,
+			grade: 88,
+			year: 2026,
+			semester: "אביב",
+			perm_ignored: false,
+			selected: false,
+		},
+		{
+			id: generateCalculatorCourseId("01040030", 2026, "אביב"),
+			num: "01040030",
+			name: 'חדו"א 1 חלקי',
+			points: 3,
+			binary: false,
+			grade: 75,
+			year: 2026,
+			semester: "אביב",
+			perm_ignored: false,
+			selected: false,
+		},
+	];
+
+	const overlapMap = {
+		"01040012": {azec: ["01040036"], contains: [], containedBy: []},
+		"02340128": {azec: ["02340114"], contains: [], containedBy: []},
+		"01040031": {azec: [], contains: ["01040030"], containedBy: []},
+	};
+
+	const overlapRes = mergePulledGrades(existing, pulled, overlapMap);
+	assert.equal(overlapRes.changed, true);
+
+	// Corrupted U+FFFD names repaired
+	const c01040036 = overlapRes.merged.find((c) => c.num === "01040036");
+	const c02340114 = overlapRes.merged.find((c) => c.num === "02340114");
+	assert.equal(c01040036?.name, 'חדו"א 1מ (ישן)');
+	assert.equal(c02340114?.name, "מבוא למדעי המחשב ח");
+
+	// Older equivalent courses auto-ignored & deselected
+	assert.equal(c01040036?.perm_ignored, true);
+	assert.equal(c01040036?.selected, false);
+	assert.equal(c02340114?.perm_ignored, true);
+	assert.equal(c02340114?.selected, false);
+
+	// Newer equivalent courses stay active and selected (since old selected 01040036 got ignored)
+	const c01040012 = overlapRes.merged.find((c) => c.num === "01040012");
+	const c02340128 = overlapRes.merged.find((c) => c.num === "02340128");
+	assert.equal(c01040012?.perm_ignored, false);
+	assert.equal(c01040012?.selected, true);
+	assert.equal(c02340128?.perm_ignored, false);
+	assert.equal(c02340128?.selected, true);
+
+	// Same-semester BZCC: 01040031 stays active+selected, contained 01040030 is ignored+deselected
+	const c01040031 = overlapRes.merged.find((c) => c.num === "01040031");
+	const c01040030 = overlapRes.merged.find((c) => c.num === "01040030");
+	assert.equal(c01040031?.perm_ignored, false);
+	assert.equal(c01040031?.selected, true);
+	assert.equal(c01040030?.perm_ignored, true);
+	assert.equal(c01040030?.selected, false);
 }
 
 console.log("ALL GRADES PARSER TESTS PASSED");

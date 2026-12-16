@@ -362,6 +362,25 @@ footer {
 	color: #ff6b6b;
 }
 
+.grades_sync_block {
+	margin-top: 12px;
+	padding-top: 10px;
+	border-top: 1px solid rgb(12, 12, 13, 0.12);
+}
+
+[tplus="dm"] .grades_sync_block {
+	border-top-color: rgb(255, 255, 255, 0.14);
+}
+
+.grades_sync_block .description {
+	margin: 4px 5px;
+}
+
+.grades_feedback_inline {
+	margin: 0;
+	min-height: 0;
+}
+
 main {
 	margin-bottom: 64px;
 }

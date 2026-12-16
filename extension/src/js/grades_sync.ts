@@ -1,4 +1,5 @@
 import {
+	decodeGradesHtmlBuffer,
 	generateCalculatorCourseId,
 	mergePulledGrades,
 	parseGradesCourseHtml,
@@ -85,6 +86,11 @@ async function saveSyncStatusSafe(status: GradesSyncStatus): Promise<void> {
 	}
 }
 
+async function decodeHtmlResponse(res: Response): Promise<string> {
+	const buf = await res.arrayBuffer();
+	return decodeGradesHtmlBuffer(buf, res.headers.get("content-type"));
+}
+
 async function fetchGradesIndex() {
 	const res = await fetchWithTimeout(GRADES_INDEX_URL, {credentials: "include"}, FETCH_TIMEOUT_MS);
 	if (res.url && /login\.aspx/i.test(res.url)) {
@@ -93,7 +99,7 @@ async function fetchGradesIndex() {
 	if (!res.ok) {
 		throw new Error(`http_${res.status}`);
 	}
-	const html = await res.text();
+	const html = await decodeHtmlResponse(res);
 	return parseGradesIndexHtml(html);
 }
 
@@ -141,11 +147,76 @@ async function attemptBackgroundGradesLogin(): Promise<{ok: true} | {ok: false; 
 	}
 }
 
-async function fetchSingleCourseSapPoints(courseNum8: string, peryr: string, perid: string): Promise<number | null> {
+function isValidCatalogEntry(entry: unknown): entry is GradesCatalogCacheEntry {
+	if (!entry || typeof entry !== "object") return false;
+	const obj = entry as Partial<GradesCatalogCacheEntry>;
+	return (
+		Boolean(obj.overlaps) &&
+		Array.isArray(obj.overlaps?.azec) &&
+		Array.isArray(obj.overlaps?.contains) &&
+		Array.isArray(obj.overlaps?.containedBy)
+	);
+}
+
+function normalizeSapCourseNum(rawOtjid: string): string {
+	const upper = rawOtjid.trim().toUpperCase();
+	const stripped = upper.startsWith("SM") ? upper.slice(2).trim() : upper;
+	if (!stripped) return "";
+	return /^\d{5,8}$/.test(stripped) ? stripped.padStart(8, "0") : stripped;
+}
+
+function parseSapCatalogEntity(entity: unknown, selfNum8: string): GradesCatalogCacheEntry | null {
+	if (!entity || typeof entity !== "object") return null;
+	const obj = entity as {
+		Otjid?: unknown;
+		Points?: unknown;
+		SmRelations?:
+			| {results?: Array<{Otjid?: unknown; ZzRelationshipKey?: unknown}>}
+			| Array<{Otjid?: unknown; ZzRelationshipKey?: unknown}>;
+	};
+
+	const otjid = typeof obj.Otjid === "string" ? obj.Otjid.trim() : "";
+	if (!otjid) return null; // Empty SAP stub (e.g. retired pre-2024 courses)
+
+	const pts = parseFloat(String(obj.Points ?? ""));
+	const points = Number.isFinite(pts) && pts >= 0 ? pts : null;
+
+	const azec = new Set<string>();
+	const contains = new Set<string>();
+	const containedBy = new Set<string>();
+	const rawRelations = Array.isArray(obj.SmRelations) ? obj.SmRelations : obj.SmRelations?.results;
+	if (Array.isArray(rawRelations)) {
+		for (const rel of rawRelations) {
+			if (!rel || typeof rel !== "object") continue;
+			const relKey = typeof rel.ZzRelationshipKey === "string" ? rel.ZzRelationshipKey.trim().toUpperCase() : "";
+			const targetNum = typeof rel.Otjid === "string" ? normalizeSapCourseNum(rel.Otjid) : "";
+			if (!targetNum || targetNum === selfNum8) continue;
+
+			if (relKey === "AZEC") azec.add(targetNum);
+			else if (relKey === "BZCC") contains.add(targetNum);
+			else if (relKey === "AZCC") containedBy.add(targetNum);
+		}
+	}
+
+	return {
+		points,
+		overlaps: {
+			azec: Array.from(azec),
+			contains: Array.from(contains),
+			containedBy: Array.from(containedBy),
+		},
+	};
+}
+
+async function fetchSingleCourseSapCatalog(
+	courseNum8: string,
+	peryr: string,
+	perid: string
+): Promise<GradesCatalogCacheEntry | null> {
 	const specificUrl =
 		`${SAP_ODATA_BASE}(Otjid='SM${encodeURIComponent(courseNum8)}',` +
 		`Peryr='${encodeURIComponent(peryr)}',Perid='${encodeURIComponent(perid)}',` +
-		`ZzCgOtjid='',ZzPoVersion='',ZzScOtjid='')?$format=json&$select=Points`;
+		`ZzCgOtjid='',ZzPoVersion='',ZzScOtjid='')?$format=json&$expand=SmRelations`;
 
 	const res = await fetchWithTimeout(
 		specificUrl,
@@ -156,41 +227,51 @@ async function fetchSingleCourseSapPoints(courseNum8: string, peryr: string, per
 		FETCH_TIMEOUT_MS
 	);
 
-	if (res.status === 404) {
-		const fallbackUrl =
-			`${SAP_ODATA_BASE}?$format=json&$top=1&$select=Points&` +
-			`$filter=Otjid%20eq%20'SM${encodeURIComponent(courseNum8)}'`;
-		const fallbackRes = await fetchWithTimeout(
-			fallbackUrl,
-			{
-				credentials: "omit",
-				headers: {Accept: "application/json"},
-			},
-			FETCH_TIMEOUT_MS
-		);
-		if (!fallbackRes.ok) return null;
-		const fallbackJson = (await fallbackRes.json()) as {d?: {results?: Array<{Points?: string | number}>}};
-		const pts = parseFloat(String(fallbackJson?.d?.results?.[0]?.Points ?? ""));
-		return Number.isFinite(pts) && pts >= 0 ? pts : null;
+	if (res.ok) {
+		const json = (await res.json()) as {d?: unknown};
+		const parsed = parseSapCatalogEntity(json?.d, courseNum8);
+		if (parsed) return parsed;
+	} else if (res.status !== 404) {
+		return null;
 	}
 
-	if (!res.ok) return null;
-	const json = (await res.json()) as {d?: {Points?: string | number}};
-	const pts = parseFloat(String(json?.d?.Points ?? ""));
-	return Number.isFinite(pts) && pts >= 0 ? pts : null;
+	const fallbackUrl =
+		`${SAP_ODATA_BASE}?$format=json&$top=5&$expand=SmRelations&` +
+		`$filter=Otjid%20eq%20'SM${encodeURIComponent(courseNum8)}'`;
+	const fallbackRes = await fetchWithTimeout(
+		fallbackUrl,
+		{
+			credentials: "omit",
+			headers: {Accept: "application/json"},
+		},
+		FETCH_TIMEOUT_MS
+	);
+	if (!fallbackRes.ok) return null;
+
+	const fallbackJson = (await fallbackRes.json()) as {d?: {results?: unknown[]}};
+	const results = fallbackJson?.d?.results;
+	if (!Array.isArray(results)) return null;
+	for (const candidate of results) {
+		const parsed = parseSapCatalogEntity(candidate, courseNum8);
+		if (parsed) return parsed;
+	}
+	return null;
 }
 
 /**
- * Resolve course credit points (`נק"ז`) via Technion's public SAP OData API (read-only GET, zero auth),
- * backed by `chrome.storage.local.grades_points_cache`.
+ * Resolve course credit points (`נק"ז`) and `SmRelations` overlaps via Technion's public SAP OData API
+ * (read-only GET, zero auth), backed by `chrome.storage.local.grades_catalog_cache`.
  */
-export async function TE_fetchSapPointsForCourses(courses: SapCourseLookupInput[]): Promise<Record<string, number>> {
-	const storage = (await chrome.storage.local.get({grades_points_cache: {}})) as Pick<
-		StorageData,
-		"grades_points_cache"
-	>;
-	const cache: Record<string, number> = {...(storage.grades_points_cache ?? {})};
-	const resolved: Record<string, number> = {};
+export async function TE_fetchSapCatalogForCourses(
+	courses: SapCourseLookupInput[]
+): Promise<Record<string, GradesCatalogCacheEntry>> {
+	const storage = (await chrome.storage.local.get({
+		grades_catalog_cache: {},
+		grades_points_cache: {},
+	})) as Pick<StorageData, "grades_catalog_cache" | "grades_points_cache">;
+	const catalogCache: Record<string, GradesCatalogCacheEntry> = {...(storage.grades_catalog_cache ?? {})};
+	const pointsCache: Record<string, number> = {...(storage.grades_points_cache ?? {})};
+	const resolved: Record<string, GradesCatalogCacheEntry> = {};
 	const pendingByKey = new Map<string, {num8: string; peryr: string; perid: string}>();
 
 	for (const course of courses) {
@@ -198,8 +279,8 @@ export async function TE_fetchSapPointsForCourses(courses: SapCourseLookupInput[
 			.trim()
 			.padStart(8, "0");
 		const key = buildPointsCacheKey(num8, course.peryr, course.perid);
-		const cached = cache[key];
-		if (typeof cached === "number" && Number.isFinite(cached) && cached >= 0) {
+		const cached = catalogCache[key];
+		if (isValidCatalogEntry(cached)) {
 			resolved[key] = cached;
 		} else if (!pendingByKey.has(key)) {
 			pendingByKey.set(key, {num8, peryr: course.peryr, perid: course.perid});
@@ -208,29 +289,51 @@ export async function TE_fetchSapPointsForCourses(courses: SapCourseLookupInput[
 
 	if (pendingByKey.size === 0) return resolved;
 
-	let cacheUpdated = false;
+	let catalogDirty = false;
+	let pointsDirty = false;
 	const pendingList = Array.from(pendingByKey.entries());
 	await mapWithConcurrency(pendingList, CONCURRENCY_LIMIT, async ([key, item]) => {
 		try {
-			const pts = await fetchSingleCourseSapPoints(item.num8, item.peryr, item.perid);
-			if (pts !== null) {
-				cache[key] = pts;
-				resolved[key] = pts;
-				cacheUpdated = true;
+			const entry = await fetchSingleCourseSapCatalog(item.num8, item.peryr, item.perid);
+			if (entry) {
+				catalogCache[key] = entry;
+				resolved[key] = entry;
+				catalogDirty = true;
+				if (typeof entry.points === "number" && Number.isFinite(entry.points) && entry.points >= 0) {
+					pointsCache[key] = entry.points;
+					pointsDirty = true;
+				}
 			}
 		} catch (err) {
-			console.error(`TPP: SAP points lookup failed for ${key} —`, err);
+			console.error(`TPP: SAP catalog lookup failed for ${key} —`, err);
 		}
 	});
 
-	if (cacheUpdated) {
+	if (catalogDirty || pointsDirty) {
+		const updates: Partial<StorageData> = {};
+		if (catalogDirty) updates.grades_catalog_cache = catalogCache;
+		if (pointsDirty) updates.grades_points_cache = pointsCache;
 		try {
-			await chrome.storage.local.set({grades_points_cache: cache});
+			await chrome.storage.local.set(updates);
 		} catch (err) {
-			console.error("TPP: failed saving grades_points_cache —", err);
+			console.error("TPP: failed saving SAP catalog cache —", err);
 		}
 	}
 
+	return resolved;
+}
+
+/**
+ * Resolve course credit points (`נק"ז`) via Technion's public SAP OData API (read-only GET, zero auth).
+ */
+export async function TE_fetchSapPointsForCourses(courses: SapCourseLookupInput[]): Promise<Record<string, number>> {
+	const catalog = await TE_fetchSapCatalogForCourses(courses);
+	const resolved: Record<string, number> = {};
+	for (const [key, entry] of Object.entries(catalog)) {
+		if (typeof entry.points === "number" && Number.isFinite(entry.points) && entry.points >= 0) {
+			resolved[key] = entry.points;
+		}
+	}
 	return resolved;
 }
 
@@ -299,7 +402,7 @@ async function runGradesSync(options: {allowLoginTab?: boolean; reason?: string}
 				if (!res.ok) {
 					throw new Error(`http_${res.status}`);
 				}
-				const html = await res.text();
+				const html = await decodeHtmlResponse(res);
 				if (/\bUsertxt\b|\bPasswordtxt\b/i.test(html) && !/cBody_GV_StudentGrade/i.test(html)) {
 					sessionExpired = true;
 					return null;
@@ -332,10 +435,12 @@ async function runGradesSync(options: {allowLoginTab?: boolean; reason?: string}
 	const storage = (await chrome.storage.local.get({
 		grades: [],
 		grades_points_cache: {},
-	})) as Pick<StorageData, "grades" | "grades_points_cache">;
+		grades_catalog_cache: {},
+	})) as Pick<StorageData, "grades" | "grades_points_cache" | "grades_catalog_cache">;
 
 	const existingGrades: CalculatorCourse[] = Array.isArray(storage.grades) ? storage.grades : [];
 	const pointsCache: Record<string, number> = {...(storage.grades_points_cache ?? {})};
+	const catalogCache: Record<string, GradesCatalogCacheEntry> = {...(storage.grades_catalog_cache ?? {})};
 	let pointsCacheDirty = false;
 
 	const resolvedPointsByCid = new Map<string, number>();
@@ -343,6 +448,11 @@ async function runGradesSync(options: {allowLoginTab?: boolean; reason?: string}
 
 	for (const {course} of gradedItems) {
 		const cacheKey = buildPointsCacheKey(course.num, course.peryr, course.perid);
+		const catalogEntry = catalogCache[cacheKey];
+		const hasCatalogEntry = isValidCatalogEntry(catalogEntry);
+		if (!hasCatalogEntry) {
+			coursesNeedingSap.push({num: course.num, peryr: course.peryr, perid: course.perid});
+		}
 
 		// Priority 1: Recent course credits from index.aspx #cBody_GV_PublishGrades
 		if (Object.hasOwn(indexData.recentPointsByCid, course.cID)) {
@@ -372,15 +482,20 @@ async function runGradesSync(options: {allowLoginTab?: boolean; reason?: string}
 			continue;
 		}
 
-		// Priority 2b: Cached points from grades_points_cache
-		const cachedPts = pointsCache[cacheKey];
-		if (typeof cachedPts === "number" && Number.isFinite(cachedPts) && cachedPts >= 0) {
-			resolvedPointsByCid.set(course.cID, cachedPts);
+		// Priority 2b: Cached points from grades_catalog_cache or grades_points_cache
+		const catalogPts = hasCatalogEntry ? catalogEntry.points : null;
+		if (typeof catalogPts === "number" && Number.isFinite(catalogPts) && catalogPts >= 0) {
+			resolvedPointsByCid.set(course.cID, catalogPts);
 			continue;
 		}
-
-		// Priority 3: Needs SAP OData lookup
-		coursesNeedingSap.push({num: course.num, peryr: course.peryr, perid: course.perid});
+		const cachedPts = pointsCache[cacheKey];
+		if (
+			typeof cachedPts === "number" &&
+			Number.isFinite(cachedPts) &&
+			(hasCatalogEntry ? cachedPts >= 0 : cachedPts > 0)
+		) {
+			resolvedPointsByCid.set(course.cID, cachedPts);
+		}
 	}
 
 	if (pointsCacheDirty) {
@@ -391,14 +506,39 @@ async function runGradesSync(options: {allowLoginTab?: boolean; reason?: string}
 		}
 	}
 
-	let sapPointsMap: Record<string, number> = {};
+	let sapCatalogMap: Record<string, GradesCatalogCacheEntry> = {};
 	if (coursesNeedingSap.length > 0) {
-		sapPointsMap = await TE_fetchSapPointsForCourses(coursesNeedingSap);
+		sapCatalogMap = await TE_fetchSapCatalogForCourses(coursesNeedingSap);
+	}
+
+	const mergedCatalog = {...catalogCache, ...sapCatalogMap};
+	const overlapMap: Record<string, CourseOverlapInfo> = {};
+	for (const [key, entry] of Object.entries(mergedCatalog)) {
+		if (!isValidCatalogEntry(entry)) continue;
+		const courseNum = key.split("|")[0];
+		if (!courseNum) continue;
+		const prev = overlapMap[courseNum];
+		if (!prev) {
+			overlapMap[courseNum] = {
+				azec: [...entry.overlaps.azec],
+				contains: [...entry.overlaps.contains],
+				containedBy: [...entry.overlaps.containedBy],
+			};
+		} else {
+			overlapMap[courseNum] = {
+				azec: Array.from(new Set([...prev.azec, ...entry.overlaps.azec])),
+				contains: Array.from(new Set([...prev.contains, ...entry.overlaps.contains])),
+				containedBy: Array.from(new Set([...prev.containedBy, ...entry.overlaps.containedBy])),
+			};
+		}
 	}
 
 	const pulledCourses: CalculatorCourse[] = gradedItems.map(({course, grade, binary}) => {
 		const cacheKey = buildPointsCacheKey(course.num, course.peryr, course.perid);
-		const points = resolvedPointsByCid.get(course.cID) ?? sapPointsMap[cacheKey] ?? 0;
+		const sapPts = sapCatalogMap[cacheKey]?.points;
+		const points =
+			resolvedPointsByCid.get(course.cID) ??
+			(typeof sapPts === "number" && Number.isFinite(sapPts) && sapPts >= 0 ? sapPts : 0);
 		return {
 			id: generateCalculatorCourseId(course.num, course.year, course.semester),
 			num: course.num,
@@ -413,7 +553,7 @@ async function runGradesSync(options: {allowLoginTab?: boolean; reason?: string}
 		};
 	});
 
-	const mergeResult = mergePulledGrades(existingGrades, pulledCourses);
+	const mergeResult = mergePulledGrades(existingGrades, pulledCourses, overlapMap);
 	if (mergeResult.changed) {
 		await chrome.storage.local.set({grades: mergeResult.merged});
 	}

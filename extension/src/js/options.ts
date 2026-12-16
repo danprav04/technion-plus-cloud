@@ -6,6 +6,7 @@ import {renderSVG} from "uqr";
 const TRANSIENT_BACKUP_KEYS = new Set(["dl_queue", "dl_current", "bus_alerts", "cloud_sync_lock"]);
 const UNSAFE_OBJECT_KEYS = new Set(["__proto__", "constructor", "prototype"]);
 let lastRenderedCloudStatus: CloudSyncStatus | null = null;
+let lastRenderedGradesStatus: GradesSyncStatus | null = null;
 
 function translateCloudError(errorCode: string | null | undefined): string {
 	switch (errorCode) {
@@ -104,6 +105,42 @@ function renderCloudStatus(status: CloudSyncStatus | null): void {
 	}
 }
 
+function translateGradesError(errorCode: string | null | undefined): string {
+	switch (errorCode) {
+		case "login_required":
+		case "not_logged_in":
+			return "יש להפעיל התחברות אוטומטית או להתחבר ל־grades.technion.ac.il";
+		case "login_timeout":
+			return "ההתחברות האוטומטית לפורטל הציונים נכשלה או פג הזמן שלה — יש להתחבר ידנית ל־grades.technion.ac.il";
+		case "timeout":
+			return "פסק זמן בהתקשרות לפורטל הציונים";
+		case "network":
+			return "שגיאת רשת — לא ניתן להגיע לפורטל הציונים";
+		default:
+			return errorCode ? `שגיאה במשיכת ציונים (${errorCode})` : "שגיאה במשיכת ציונים מפורטל הציונים";
+	}
+}
+
+function renderGradesStatus(status: GradesSyncStatus | null): void {
+	lastRenderedGradesStatus = status;
+	const statusEl = document.getElementById("grades_sync_status");
+	if (!statusEl) return;
+
+	if (!status) {
+		statusEl.classList.remove("err");
+		statusEl.removeAttribute("title");
+		statusEl.textContent = "משיכת ציונים אחרונה: טרם נמשכו ציונים.";
+		return;
+	}
+
+	statusEl.title = new Date(status.at).toLocaleString("he-IL");
+	statusEl.classList.toggle("err", !status.ok);
+	const rel = formatRelativeTime(status.at);
+	statusEl.textContent = status.ok
+		? `משיכת ציונים אחרונה הצליחה (${rel}) — ${status.gradedCourses} ציונים (נוספו ${status.added}, עודכנו ${status.updated})`
+		: `משיכת ציונים אחרונה נכשלה (${rel}): ${translateGradesError(status.error)}`;
+}
+
 function setFeedback(elementId: string, text: string, kind: "ok" | "err" | ""): void {
 	const el = document.getElementById(elementId);
 	if (!el) return;
@@ -190,7 +227,6 @@ async function saveData() {
 		customLink = (document.getElementById("custom_link") as HTMLInputElement).value,
 		cloudSyncEnabled = (document.getElementById("cloud_sync_enabled") as HTMLInputElement).checked,
 		cloudAutonomousMoodle = (document.getElementById("cloud_autonomous_moodle") as HTMLInputElement).checked,
-		gradesAutoSync = (document.getElementById("grades_auto_sync") as HTMLInputElement).checked,
 		cloudSyncUrlEl = document.getElementById("cloud_sync_url") as HTMLInputElement,
 		cloudSyncUrl = cloudSyncUrlEl.value.trim().replace(/\/+$/, ""),
 		cloudSyncToken = (document.getElementById("cloud_sync_token") as HTMLInputElement).value.trim(),
@@ -232,7 +268,6 @@ async function saveData() {
 		custom_link: customLink,
 		cloud_sync_enabled: cloudSyncEnabled,
 		cloud_autonomous_moodle: cloudAutonomousMoodle,
-		grades_auto_sync: gradesAutoSync,
 		cloud_sync_url: cloudSyncUrl,
 		cloud_sync_token: cloudSyncToken,
 	});
@@ -278,10 +313,10 @@ async function loadData() {
 		custom_link: "",
 		cloud_sync_enabled: false,
 		cloud_autonomous_moodle: true,
-		grades_auto_sync: true,
 		cloud_sync_url: "",
 		cloud_sync_token: "",
 		cloud_sync_last: null,
+		grades_sync_last: null,
 	});
 
 	const decryptedPassword = reverseString(xorStrings(storageData.term + storageData.phrase, storageData.maor_p)),
@@ -312,11 +347,11 @@ async function loadData() {
 	(document.getElementById("cloud_sync_enabled") as HTMLInputElement).checked = storageData.cloud_sync_enabled;
 	(document.getElementById("cloud_autonomous_moodle") as HTMLInputElement).checked =
 		storageData.cloud_autonomous_moodle;
-	(document.getElementById("grades_auto_sync") as HTMLInputElement).checked = storageData.grades_auto_sync;
 	(document.getElementById("cloud_sync_url") as HTMLInputElement).value = storageData.cloud_sync_url;
 	(document.getElementById("cloud_sync_token") as HTMLInputElement).value = storageData.cloud_sync_token;
 	updateDashboardLink(storageData.cloud_sync_url);
 	renderCloudStatus(storageData.cloud_sync_last);
+	renderGradesStatus(storageData.grades_sync_last);
 	switch (storageData.email_preference) {
 		case "gmail":
 			(document.getElementById("gmail") as HTMLInputElement).checked = true;
@@ -407,6 +442,7 @@ async function setupPage() {
 	const cloudToggleTokenBtn = document.getElementById("cloud_sync_toggle_token") as HTMLButtonElement;
 	const cloudTestBtn = document.getElementById("cloud_sync_test") as HTMLButtonElement;
 	const cloudSyncNowBtn = document.getElementById("cloud_sync_now") as HTMLButtonElement;
+	const pullGradesBtn = document.getElementById("pull_grades_now") as HTMLButtonElement;
 	const cloudQrToggleBtn = document.getElementById("cloud_qr_toggle") as HTMLButtonElement;
 	const cloudQrPanel = document.getElementById("cloud_qr_panel") as HTMLDivElement;
 	const cloudQrBox = document.getElementById("cloud_qr_box") as HTMLDivElement;
@@ -494,26 +530,19 @@ async function setupPage() {
 		}
 	});
 
-	cloudSyncNowBtn.addEventListener("click", async () => {
-		if (!cloudEnabledInput.checked) {
-			setFeedback("cloud_sync_feedback", "יש לסמן 'הפעל סנכרון לענן' לפני הסנכרון.", "err");
-			return;
-		}
+	const runManualCloudUpload = async (
+		pendingMessage: string,
+		successMessage: string
+	): Promise<{ok: true} | {ok: false; error: string}> => {
 		const norm = normalizeCloudSyncUrl(cloudUrlInput.value);
-		if (!norm.ok) {
-			setFeedback("cloud_sync_feedback", translateCloudError(norm.error), "err");
-			return;
-		}
+		if (!norm.ok) return {ok: false, error: norm.error};
 		const token = cloudTokenInput.value.trim();
-		if (!token) {
-			setFeedback("cloud_sync_feedback", translateCloudError("missing_token"), "err");
-			return;
-		}
+		if (!token) return {ok: false, error: "missing_token"};
 		cloudUrlInput.value = norm.url;
 		updateDashboardLink(norm.url);
 
 		cloudSyncNowBtn.disabled = true;
-		setFeedback("cloud_sync_feedback", "מסנכרן נתונים לענן...", "");
+		setFeedback("cloud_sync_feedback", pendingMessage, "");
 		try {
 			await chrome.storage.local.set({
 				cloud_sync_enabled: true,
@@ -524,7 +553,7 @@ async function setupPage() {
 			const status = (await chrome.runtime.sendMessage({mess_t: "TE_cloud_sync_now"})) as CloudSyncStatus;
 			renderCloudStatus(status);
 			if (status?.ok) {
-				setFeedback("cloud_sync_feedback", "הסנכרון הושלם בהצלחה!", "ok");
+				setFeedback("cloud_sync_feedback", successMessage, "ok");
 			} else {
 				setFeedback("cloud_sync_feedback", translateCloudError(status?.error), "err");
 			}
@@ -533,6 +562,53 @@ async function setupPage() {
 			setFeedback("cloud_sync_feedback", "שגיאה בתקשורת עם רקע התוסף.", "err");
 		} finally {
 			cloudSyncNowBtn.disabled = false;
+		}
+		return {ok: true};
+	};
+
+	cloudSyncNowBtn.addEventListener("click", async () => {
+		if (!cloudEnabledInput.checked) {
+			setFeedback("cloud_sync_feedback", "יש לסמן 'הפעל סנכרון לענן' לפני הסנכרון.", "err");
+			return;
+		}
+		const res = await runManualCloudUpload("מסנכרן נתונים לענן...", "הסנכרון הושלם בהצלחה!");
+		if (!res.ok) {
+			setFeedback("cloud_sync_feedback", translateCloudError(res.error), "err");
+		}
+	});
+
+	pullGradesBtn.addEventListener("click", async () => {
+		const defaultText = "משוך ציונים מפורטל הציונים";
+		pullGradesBtn.disabled = true;
+		pullGradesBtn.textContent = "מושך ציונים מפורטל הציונים...";
+		setFeedback("grades_sync_feedback", "", "");
+		try {
+			const result = (await chrome.runtime.sendMessage({
+				mess_t: "TE_grades_sync_now",
+				allowLoginTab: true,
+				reason: "options_manual",
+			})) as GradesSyncResult | undefined;
+
+			renderGradesStatus(result ?? null);
+
+			if (result?.ok) {
+				setFeedback(
+					"grades_sync_feedback",
+					`נמשכו ${result.gradedCourses} ציונים (נוספו ${result.added}, עודכנו ${result.updated})!`,
+					"ok"
+				);
+				if (cloudEnabledInput.checked) {
+					await runManualCloudUpload("מסנכרן ציונים לענן...", "הציונים סונכרנו לענן בהצלחה!");
+				}
+			} else {
+				setFeedback("grades_sync_feedback", translateGradesError(result?.error), "err");
+			}
+		} catch (err) {
+			console.error("TPP: failed pulling grades from options —", err);
+			setFeedback("grades_sync_feedback", "שגיאה בתקשורת עם רקע התוסף.", "err");
+		} finally {
+			pullGradesBtn.disabled = false;
+			pullGradesBtn.textContent = defaultText;
 		}
 	});
 
@@ -621,13 +697,18 @@ async function setupPage() {
 	});
 
 	chrome.storage.onChanged.addListener((changes, areaName) => {
-		if (areaName === "local" && Object.hasOwn(changes, "cloud_sync_last")) {
+		if (areaName !== "local") return;
+		if (Object.hasOwn(changes, "cloud_sync_last")) {
 			renderCloudStatus((changes.cloud_sync_last.newValue as CloudSyncStatus) ?? null);
+		}
+		if (Object.hasOwn(changes, "grades_sync_last")) {
+			renderGradesStatus((changes.grades_sync_last.newValue as GradesSyncStatus) ?? null);
 		}
 	});
 
 	setInterval(() => {
 		if (lastRenderedCloudStatus) renderCloudStatus(lastRenderedCloudStatus);
+		if (lastRenderedGradesStatus) renderGradesStatus(lastRenderedGradesStatus);
 	}, 60_000);
 
 	const extensionSize = ((await chrome.storage.local.getBytesInUse(null)) / 1000).toFixed(3),

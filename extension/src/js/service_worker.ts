@@ -772,13 +772,10 @@ export async function TE_updateInfo() {
 		webwork_cal_courses: {},
 		user_agenda: {},
 		videos_update: 0,
-		grades_auto_sync: true,
-		grades_sync_last: null,
 	});
 
 	const THIRTY_DAYS = 2592e5,
 		EIGHT_HOURS = 288e5,
-		SIX_HOURS = 6 * 3600_000,
 		TWO_DAYS = 1728e5,
 		now = Date.now();
 	if (storageData.videos_update < now - THIRTY_DAYS) await TE_updateVideosInfo(now);
@@ -812,20 +809,6 @@ export async function TE_updateInfo() {
 
 	if (storageData.cs_cal_enabled && now - storageData.cs_cal_update > 1)
 		await TE_csCalendarCheck(storageData.uidn_arr, storageData.cs_cal_pass, storageData.cs_cal_seen);
-
-	if (
-		storageData.grades_auto_sync &&
-		storageData.quick_login &&
-		storageData.enable_login &&
-		!storageData.external_enable &&
-		now - (storageData.grades_sync_last?.at ?? 0) > SIX_HOURS
-	) {
-		try {
-			await TE_syncGrades({allowLoginTab: true, reason: "update_info"});
-		} catch (err) {
-			console.error("TPP: auto grades sync failed —", err);
-		}
-	}
 
 	const userAgenda = storageData.user_agenda;
 	let hasChanged = false;

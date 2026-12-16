@@ -1,4 +1,5 @@
 import {buildUserAgendaAssignments, buildWebworkAssignments, parseCsIcal, parseMoodleIcal} from "./hw_parsers.js";
+import {TE_syncGrades} from "./grades_sync.js";
 import {reverseString, xorStrings} from "./utils.js";
 
 const SYNC_TIMEOUT_MS = 20_000;
@@ -62,6 +63,71 @@ async function saveStorageSafe(data: Partial<StorageData>, context: string): Pro
 	} catch (err) {
 		console.error(`TPP: cloud sync failed saving storage (${context}) —`, err);
 	}
+}
+
+async function postCloudJsonBestEffort(url: string, token: string, body: unknown, label: string): Promise<void> {
+	try {
+		const res = await fetchWithTimeout(
+			url,
+			{
+				method: "POST",
+				headers: {
+					"Authorization": `Bearer ${token}`,
+					"Content-Type": "application/json",
+				},
+				body: JSON.stringify(body),
+			},
+			FETCH_TIMEOUT_MS
+		);
+		if (!res.ok) {
+			console.error(`TPP: ${label} returned HTTP ${res.status}`);
+		}
+	} catch (err) {
+		console.error(`TPP: ${label} failed —`, err);
+	}
+}
+
+async function executeRemoteSyncGradesCommand(baseUrl: string, token: string): Promise<boolean> {
+	suppressStorageUntil = Date.now() + 120_000;
+	if (debounceTimer !== null) {
+		clearTimeout(debounceTimer);
+		debounceTimer = null;
+	}
+
+	let gradeRes: GradesSyncResult;
+	try {
+		gradeRes = await TE_syncGrades({allowLoginTab: true, reason: "pwa_request"});
+	} catch (err) {
+		console.error("TPP: remote sync_grades command failed —", err);
+		gradeRes = {
+			at: Date.now(),
+			ok: false,
+			error: err instanceof Error ? err.message : "unknown_error",
+			totalCourses: 0,
+			gradedCourses: 0,
+			added: 0,
+			updated: 0,
+			changed: false,
+		};
+	} finally {
+		suppressStorageUntil = Date.now() + SUPPRESS_AFTER_APPLY_MS;
+	}
+
+	await postCloudJsonBestEffort(
+		`${baseUrl}/api/commands/complete`,
+		token,
+		{
+			command: "sync_grades",
+			ok: gradeRes.ok,
+			gradedCourses: gradeRes.gradedCourses,
+			added: gradeRes.added,
+			updated: gradeRes.updated,
+			error: gradeRes.error,
+		},
+		"cloud command complete"
+	);
+
+	return gradeRes.ok;
 }
 
 function addUniqueId(list: number[], id: number): boolean {
@@ -399,7 +465,7 @@ async function gatherCloudPayload(): Promise<{
 	return result;
 }
 
-async function runCloudSync(reason: string): Promise<CloudSyncStatus> {
+async function runCloudSync(reason: string, allowRemoteCommands = true): Promise<CloudSyncStatus> {
 	const config = (await chrome.storage.local.get({
 		cloud_sync_enabled: false,
 		cloud_sync_url: "",
@@ -439,7 +505,12 @@ async function runCloudSync(reason: string): Promise<CloudSyncStatus> {
 		return status;
 	}
 
-	if (!isManual && config.cloud_sync_last?.at && Date.now() - config.cloud_sync_last.at < MIN_AUTO_SYNC_INTERVAL_MS) {
+	if (
+		allowRemoteCommands &&
+		!isManual &&
+		config.cloud_sync_last?.at &&
+		Date.now() - config.cloud_sync_last.at < MIN_AUTO_SYNC_INTERVAL_MS
+	) {
 		// Too soon after the previous sync — don't drop a data change, defer it until the spacing allows.
 		if (reason === "storage_change") {
 			const waitMs = MIN_AUTO_SYNC_INTERVAL_MS - (Date.now() - config.cloud_sync_last.at) + 1_000;
@@ -452,7 +523,7 @@ async function runCloudSync(reason: string): Promise<CloudSyncStatus> {
 		return config.cloud_sync_last;
 	}
 
-	if (config.cloud_sync_lock && Date.now() - config.cloud_sync_lock < STORAGE_LOCK_STALE_MS) {
+	if (allowRemoteCommands && config.cloud_sync_lock && Date.now() - config.cloud_sync_lock < STORAGE_LOCK_STALE_MS) {
 		return (
 			config.cloud_sync_last ?? {
 				at: Date.now(),
@@ -470,7 +541,9 @@ async function runCloudSync(reason: string): Promise<CloudSyncStatus> {
 		debounceTimer = null;
 	}
 
-	await saveStorageSafe({cloud_sync_lock: Date.now()}, "lock_acquire");
+	if (allowRemoteCommands) {
+		await saveStorageSafe({cloud_sync_lock: Date.now()}, "lock_acquire");
+	}
 	let gatheredSources: CloudSyncSources | null = null;
 
 	try {
@@ -523,6 +596,7 @@ async function runCloudSync(reason: string): Promise<CloudSyncStatus> {
 			syncedAt?: number;
 			counts?: CloudSyncCounts;
 			pendingActions?: CloudPendingAction[];
+			remoteCommands?: CloudRemoteCommand[];
 		} | null = null;
 		try {
 			responseData = await res.json();
@@ -559,27 +633,14 @@ async function runCloudSync(reason: string): Promise<CloudSyncStatus> {
 		if (Array.isArray(responseData.pendingActions) && responseData.pendingActions.length > 0) {
 			const ackIds = await applyPendingActions(responseData.pendingActions);
 			if (ackIds.length > 0) {
-				try {
-					const ackRes = await fetchWithTimeout(
-						`${norm.url}/api/actions/ack`,
-						{
-							method: "POST",
-							headers: {
-								"Authorization": `Bearer ${token}`,
-								"Content-Type": "application/json",
-							},
-							body: JSON.stringify({ids: ackIds}),
-						},
-						FETCH_TIMEOUT_MS
-					);
-					if (!ackRes.ok) {
-						console.error(`TPP: cloud sync ack returned HTTP ${ackRes.status}`);
-					}
-				} catch (ackErr) {
-					console.error("TPP: cloud sync ack failed —", ackErr);
-				}
+				await postCloudJsonBestEffort(`${norm.url}/api/actions/ack`, token, {ids: ackIds}, "cloud sync ack");
 			}
 		}
+
+		const hasSyncGradesCommand =
+			allowRemoteCommands &&
+			Array.isArray(responseData.remoteCommands) &&
+			responseData.remoteCommands.some((cmd) => cmd?.command === "sync_grades");
 
 		const finalStatus: CloudSyncStatus = {
 			at: typeof responseData.syncedAt === "number" ? responseData.syncedAt : Date.now(),
@@ -594,6 +655,14 @@ async function runCloudSync(reason: string): Promise<CloudSyncStatus> {
 			sources: gatheredSources,
 		};
 		await saveStorageSafe({cloud_sync_last: finalStatus}, "sync_ok");
+
+		if (hasSyncGradesCommand) {
+			const gradesOk = await executeRemoteSyncGradesCommand(norm.url, token);
+			if (gradesOk) {
+				return await runCloudSync("pwa_request", false);
+			}
+		}
+
 		return finalStatus;
 	} catch (err) {
 		console.error("TPP: cloud sync failed —", err);
@@ -608,7 +677,9 @@ async function runCloudSync(reason: string): Promise<CloudSyncStatus> {
 		await saveStorageSafe({cloud_sync_last: status}, "sync_exception");
 		return status;
 	} finally {
-		await saveStorageSafe({cloud_sync_lock: 0}, "lock_release");
+		if (allowRemoteCommands) {
+			await saveStorageSafe({cloud_sync_lock: 0}, "lock_release");
+		}
 	}
 }
 

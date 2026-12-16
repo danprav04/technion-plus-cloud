@@ -86,9 +86,9 @@ type StorageData = {
 
 	// --- Misc. Utilities ---
 	grades: CalculatorCourse[];
-	grades_auto_sync: boolean;
 	grades_sync_last: GradesSyncStatus | null;
 	grades_points_cache: {[key: string]: number};
+	grades_catalog_cache: {[key: string]: GradesCatalogCacheEntry};
 	webwork_keepalive: boolean;
 	sap_hist: boolean;
 	dl_current: number;
@@ -161,6 +161,11 @@ type CloudPendingAction = {
 	createdAt: number;
 };
 
+type CloudRemoteCommand = {
+	command: "sync_grades";
+	requestedAt: number;
+};
+
 type ExtendedStorageData = StorageData & {username_ext: string; password: string};
 
 type HWSystem = "moodle" | "cs" | "webwork" | "ua";
@@ -194,6 +199,17 @@ type GradesSyncStatus = {
 
 type GradesSyncResult = GradesSyncStatus & {
 	changed: boolean;
+};
+
+type CourseOverlapInfo = {
+	azec: string[];
+	contains: string[];
+	containedBy: string[];
+};
+
+type GradesCatalogCacheEntry = {
+	points: number | null;
+	overlaps: CourseOverlapInfo;
 };
 
 type CalculatorCourse = {

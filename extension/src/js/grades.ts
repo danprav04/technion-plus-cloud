@@ -133,23 +133,12 @@
 			}
 		});
 
-		const TEN_MINUTES_MS = 10 * 60_000;
 		const storageData = (await chrome.storage.local.get({
-			grades_auto_sync: true,
 			grades_sync_last: null,
-		})) as Pick<StorageData, "grades_auto_sync" | "grades_sync_last">;
+		})) as Pick<StorageData, "grades_sync_last">;
 
 		if (storageData.grades_sync_last?.ok) {
 			setSyncStatus(formatSuccessText(storageData.grades_sync_last.gradedCourses, 0, 0), "ok");
-		}
-
-		const lastOkAt = storageData.grades_sync_last?.ok ? storageData.grades_sync_last.at : 0;
-		if (
-			storageData.grades_auto_sync &&
-			!document.getElementById("Usertxt") &&
-			Date.now() - lastOkAt > TEN_MINUTES_MS
-		) {
-			void triggerGradesSync("portal_visit");
 		}
 	}
 })();

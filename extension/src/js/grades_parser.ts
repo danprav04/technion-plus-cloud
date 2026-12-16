@@ -46,6 +46,41 @@ const SEMESTER_ORDER: Record<Semester, number> = {
 	"קיץ": 3,
 };
 
+const HEBREW_8BIT_CHARSETS = new Set(["windows-1255", "iso-8859-8", "iso-8859-8-i", "cp1255", "hebrew"]);
+
+function decodeWindows1255(bytes: Uint8Array): string {
+	try {
+		return new TextDecoder("windows-1255").decode(bytes);
+	} catch {
+		try {
+			return new TextDecoder("iso-8859-8").decode(bytes);
+		} catch {
+			return new TextDecoder("utf-8").decode(bytes);
+		}
+	}
+}
+
+/**
+ * Decode an HTML byte buffer from `grades.technion.ac.il`, handling `windows-1255` / `iso-8859-8`
+ * responses cleanly without introducing `\uFFFD` replacement characters.
+ */
+export function decodeGradesHtmlBuffer(buf: ArrayBuffer | Uint8Array, contentType?: string | null): string {
+	const bytes = buf instanceof Uint8Array ? buf : new Uint8Array(buf);
+	const ctMatch = /charset\s*=\s*["']?([^;\s"']+)/i.exec(contentType ?? "");
+	const headerCharset = ctMatch?.[1]?.toLowerCase() ?? "";
+	if (HEBREW_8BIT_CHARSETS.has(headerCharset)) {
+		return decodeWindows1255(bytes);
+	}
+
+	const utf8 = new TextDecoder("utf-8").decode(bytes);
+	const headChunk = utf8.slice(0, 4096);
+	const metaIsHebrew8Bit = /charset\s*=\s*["']?(?:windows-1255|iso-8859-8(?:-i)?|cp1255|hebrew)\b/i.test(headChunk);
+	if (metaIsHebrew8Bit || utf8.includes("\uFFFD")) {
+		return decodeWindows1255(bytes);
+	}
+	return utf8;
+}
+
 const FINAL_CATEGORY_META: Record<string, {canonical: string; priority: number}> = {
 	finals: {canonical: "Finals", priority: 4},
 	final_c: {canonical: "Final_C", priority: 3},
@@ -360,12 +395,86 @@ export function parseGradesCourseHtml(html: string): ParsedGradesCourse | null {
 	};
 }
 
+type NormalizedOverlapSets = {
+	azec: Set<string>;
+	contains: Set<string>;
+	containedBy: Set<string>;
+};
+
+function buildNormalizedOverlapLookup(
+	overlapMap: Record<string, CourseOverlapInfo>
+): Map<string, NormalizedOverlapSets> {
+	const lookup = new Map<string, NormalizedOverlapSets>();
+	const getOrCreate = (key: string): NormalizedOverlapSets => {
+		let entry = lookup.get(key);
+		if (!entry) {
+			entry = {azec: new Set<string>(), contains: new Set<string>(), containedBy: new Set<string>()};
+			lookup.set(key, entry);
+		}
+		return entry;
+	};
+
+	for (const [rawNum, info] of Object.entries(overlapMap ?? {})) {
+		const courseKey = normalizeCourseKey(rawNum);
+		if (!courseKey || isSportCourseNum(rawNum) || !info) continue;
+		const entry = getOrCreate(courseKey);
+		for (const target of info.azec ?? []) {
+			const targetKey = normalizeCourseKey(target);
+			if (targetKey && targetKey !== courseKey) entry.azec.add(targetKey);
+		}
+		for (const target of info.contains ?? []) {
+			const targetKey = normalizeCourseKey(target);
+			if (targetKey && targetKey !== courseKey) entry.contains.add(targetKey);
+		}
+		for (const target of info.containedBy ?? []) {
+			const targetKey = normalizeCourseKey(target);
+			if (targetKey && targetKey !== courseKey) entry.containedBy.add(targetKey);
+		}
+	}
+	return lookup;
+}
+
+function getCourseSupersedeResult(
+	a: CalculatorCourse,
+	b: CalculatorCourse,
+	overlapLookup: Map<string, NormalizedOverlapSets>
+): "a_supersedes_b" | "b_supersedes_a" | null {
+	if (isSportCourseNum(a.num) || isSportCourseNum(b.num)) return null;
+	const keyA = normalizeCourseKey(a.num);
+	const keyB = normalizeCourseKey(b.num);
+	if (!keyA || !keyB) return null;
+
+	const cmp = compareAttemptOrder(a, b);
+	if (keyA === keyB) {
+		if (cmp < 0) return "b_supersedes_a";
+		if (cmp > 0) return "a_supersedes_b";
+		return null;
+	}
+
+	const infoA = overlapLookup.get(keyA);
+	const infoB = overlapLookup.get(keyB);
+	const aContainsB = Boolean(infoA?.contains.has(keyB) || infoB?.containedBy.has(keyA));
+	const bContainsA = Boolean(infoB?.contains.has(keyA) || infoA?.containedBy.has(keyB));
+	const hasMutualOverlap = Boolean(infoA?.azec.has(keyB) || infoB?.azec.has(keyA));
+	if (!aContainsB && !bContainsA && !hasMutualOverlap) return null;
+
+	if (cmp < 0) return "b_supersedes_a";
+	if (cmp > 0) return "a_supersedes_b";
+	if (aContainsB && !bContainsA) return "a_supersedes_b";
+	if (bContainsA && !aContainsB) return "b_supersedes_a";
+	return null;
+}
+
 /**
  * Non-destructively merge pulled portal grades into existing stored calculator courses.
- * Preserves user-added courses, user `perm_ignored`/`selected` flags, and marks older newly-pulled
- * attempts of repeated non-sport courses as `perm_ignored = true`.
+ * Preserves user-added courses, user `perm_ignored`/`selected` flags, repairs corrupted names,
+ * and marks older or contained overlapping non-sport courses as `perm_ignored = true`.
  */
-export function mergePulledGrades(existing: CalculatorCourse[], pulled: CalculatorCourse[]): MergePulledGradesResult {
+export function mergePulledGrades(
+	existing: CalculatorCourse[],
+	pulled: CalculatorCourse[],
+	overlapMap: Record<string, CourseOverlapInfo> = {}
+): MergePulledGradesResult {
 	const merged: CalculatorCourse[] = (existing ?? []).map((course) => ({...course}));
 
 	// Deduplicate incoming pulled list by (normalized num, year, semester) keeping latest occurrence
@@ -378,7 +487,6 @@ export function mergePulledGrades(existing: CalculatorCourse[], pulled: Calculat
 	let added = 0;
 	let updated = 0;
 	let changed = false;
-	const toAdd: CalculatorCourse[] = [];
 
 	for (const incoming of dedupedPulledMap.values()) {
 		const incomingKey = normalizeCourseKey(incoming.num);
@@ -391,7 +499,11 @@ export function mergePulledGrades(existing: CalculatorCourse[], pulled: Calculat
 		);
 
 		if (existingMatch) {
-			const nextName = incoming.name.trim() ? incoming.name.trim() : existingMatch.name;
+			const trimmedIncomingName = incoming.name.trim();
+			const shouldUpdateName =
+				trimmedIncomingName.length > 0 &&
+				(!trimmedIncomingName.includes("\uFFFD") || existingMatch.name.includes("\uFFFD"));
+			const nextName = shouldUpdateName ? trimmedIncomingName : existingMatch.name;
 			const nextPoints =
 				incoming.points > 0 || existingMatch.points === 0 ? incoming.points : existingMatch.points;
 			const nextGrade = incoming.grade;
@@ -411,39 +523,33 @@ export function mergePulledGrades(existing: CalculatorCourse[], pulled: Calculat
 				changed = true;
 			}
 		} else {
-			toAdd.push({...incoming});
-		}
-	}
-
-	if (toAdd.length > 0) {
-		// Group all existing + newly-added non-sport courses by normalized course number to detect latest attempt
-		const latestAttemptByNum = new Map<string, {year: number; semester: Semester}>();
-		for (const course of [...merged, ...toAdd]) {
-			if (isSportCourseNum(course.num)) continue;
-			const numKey = normalizeCourseKey(course.num);
-			if (!numKey) continue;
-			const currentLatest = latestAttemptByNum.get(numKey);
-			if (!currentLatest || compareAttemptOrder(course, currentLatest) > 0) {
-				latestAttemptByNum.set(numKey, {year: course.year, semester: course.semester});
-			}
-		}
-
-		for (const newCourse of toAdd) {
-			if (!isSportCourseNum(newCourse.num)) {
-				const numKey = normalizeCourseKey(newCourse.num);
-				const latestAttempt = latestAttemptByNum.get(numKey);
-				if (latestAttempt && compareAttemptOrder(newCourse, latestAttempt) < 0) {
-					newCourse.perm_ignored = true;
-				}
-			}
-			merged.push(newCourse);
+			merged.push({...incoming});
 			added++;
 			changed = true;
 		}
 	}
 
+	const overlapLookup = buildNormalizedOverlapLookup(overlapMap);
+	const supersededIndices = new Set<number>();
+	for (let i = 0; i < merged.length; i++) {
+		for (let j = i + 1; j < merged.length; j++) {
+			const outcome = getCourseSupersedeResult(merged[i], merged[j], overlapLookup);
+			if (outcome === "b_supersedes_a") supersededIndices.add(i);
+			else if (outcome === "a_supersedes_b") supersededIndices.add(j);
+		}
+	}
+
+	for (const idx of supersededIndices) {
+		const course = merged[idx];
+		if (!course.perm_ignored || course.selected) {
+			course.perm_ignored = true;
+			course.selected = false;
+			changed = true;
+		}
+	}
+
 	const nonIgnored = merged.filter((course) => !course.perm_ignored);
-	if (nonIgnored.length > 0 && !merged.some((course) => course.selected)) {
+	if (nonIgnored.length > 0 && !nonIgnored.some((course) => course.selected)) {
 		let latestAttempt = nonIgnored[0];
 		for (let i = 1; i < nonIgnored.length; i++) {
 			if (compareAttemptOrder(nonIgnored[i], latestAttempt) > 0) {

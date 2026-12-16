@@ -223,15 +223,6 @@
 					</span>
 				</div>
 				<div>
-					<label
-						><input type="checkbox" id="grades_auto_sync" />משיכה אוטומטית של ציונים מפורטל הציונים
-						(grades.technion.ac.il)</label
-					>
-					<span class="big-description">
-						מושך ציונים בקריאה בלבד (GET) ונק"ז מקטלוג הטכניון ומעדכן את מחשבון הממוצע והאפליקציה.
-					</span>
-				</div>
-				<div>
 					<label for="cloud_sync_url">כתובת ה־Worker</label><br />
 					<input
 						type="url"
@@ -282,6 +273,23 @@
 				</div>
 				<div id="cloud_sync_feedback" class="cloud_feedback" aria-live="polite"></div>
 				<div id="cloud_sync_status" class="cloud_sync_status">סטטוס סנכרון: טרם בוצע סנכרון.</div>
+				<div class="grades_sync_block">
+					<div class="cloud_actions">
+						<button type="button" id="pull_grades_now" class="cloud_btn cloud_btn_secondary">
+							משוך ציונים מפורטל הציונים
+						</button>
+						<span
+							id="grades_sync_feedback"
+							class="cloud_feedback grades_feedback_inline"
+							aria-live="polite"
+						></span>
+					</div>
+					<span class="description">
+						מושך ציונים מ־grades.technion.ac.il בלחיצה בלבד (ללא משיכה אוטומטית ברקע) ומעדכן את מחשבון
+						הממוצע והענן (אם מופעל).
+					</span>
+					<div id="grades_sync_status" class="cloud_sync_status">משיכת ציונים אחרונה: טרם נמשכו ציונים.</div>
+				</div>
 			</section>
 
 			<section id="backup_section">
