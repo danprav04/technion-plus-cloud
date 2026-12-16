@@ -1,0 +1,60 @@
+{
+  "name": "Technion++ Cloud",
+  "short_name": "Technion++",
+  "description": "לוח מטלות, ציונים וסנכרון אישי לטכניון",
+  "dir": "rtl",
+  "lang": "he",
+  "display": "standalone",
+  "theme_color": "#08090A",
+  "background_color": "#08090A",
+  "start_url": "/",
+  "scope": "/",
+  "icons": [
+    {
+      "src": "/icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/icon-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "מטלות",
+      "short_name": "מטלות",
+      "description": "צפייה במטלות הקרובות ובדדליינים",
+      "url": "/?view=assignments",
+      "icons": [
+        {
+          "src": "/icons/icon-192.png",
+          "sizes": "192x192",
+          "type": "image/png"
+        }
+      ]
+    },
+    {
+      "name": "ציונים",
+      "short_name": "ציונים",
+      "description": "ממוצע אקדמי ופירוט ציונים לפי סמסטר",
+      "url": "/?view=grades",
+      "icons": [
+        {
+          "src": "/icons/icon-192.png",
+          "sizes": "192x192",
+          "type": "image/png"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,1193 @@
+import {
+	ApiError,
+	applyTheme,
+	clearToken,
+	escapeHtml,
+	fetchDashboard,
+	fetchPushStatus,
+	formatCountdown,
+	formatFullDateTime,
+	formatRelativeTime,
+	getToken,
+	ICONS,
+	postAssignmentAction,
+	sendTestPush,
+	setThemePref,
+	setToken,
+	subscribePush,
+	SYSTEM_LABELS,
+	unsubscribePush,
+	updatePushPrefs,
+	urlBase64ToUint8Array,
+} from "./api.js";
+import {
+	renderAssignmentsContent,
+	renderAssignmentsShell,
+	renderGradesView,
+	renderStatusView,
+} from "./ui.js";
+
+const VALID_VIEWS = new Set(["assignments", "grades", "status"]);
+
+const state = {
+	view: "assignments",
+	assignTab: "open", // "open" | "pinned" | "done"
+	sysFilter: "all",
+	courseFilter: "",
+	searchQuery: "",
+	gradesScope: "all", // "all" | "selected"
+	selectedCourseOverrides: new Map(),
+	expandedUids: new Set(),
+	highlightUid: null,
+	data: null,
+	loading: false,
+	fromCache: false,
+	cachedAt: null,
+	lastFetchAt: 0,
+	lastCacheRetryAt: 0,
+	cacheRetryTimer: null,
+	nextDeadlineDueAt: null,
+	deferredInstallPrompt: null,
+	cmdOpen: false,
+	cmdSelectedIndex: 0,
+	cmdItems: [],
+	swWaitingReg: null,
+	pushStatus: null,
+	pushDeviceSubscribed: false,
+	pushDeviceEndpoint: null,
+	pushBusy: false,
+	pushFeedback: null,
+	pendingFocusUid: null,
+};
+
+const VIEW_TITLES = {
+	assignments: "מטלות",
+	grades: "ציונים",
+	status: "סטטוס והגדרות",
+};
+
+function hydrateStaticIcons() {
+	document.querySelectorAll("[data-icon]").forEach((el) => {
+		const name = el.dataset.icon;
+		if (name && ICONS[name]) {
+			el.innerHTML = ICONS[name];
+		}
+	});
+}
+
+function showToast(message, {actionLabel = null, onAction = null, duration = 5000} = {}) {
+	const region = document.getElementById("toast-region");
+	if (!region) return null;
+
+	const toast = document.createElement("div");
+	toast.className = "toast";
+
+	const msgSpan = document.createElement("span");
+	msgSpan.textContent = message;
+	toast.appendChild(msgSpan);
+
+	if (actionLabel && onAction) {
+		const btn = document.createElement("button");
+		btn.type = "button";
+		btn.className = "btn btn-sm btn-primary";
+		btn.textContent = actionLabel;
+		btn.addEventListener("click", () => {
+			toast.remove();
+			onAction();
+		});
+		toast.appendChild(btn);
+	}
+
+	region.appendChild(toast);
+	if (duration > 0) {
+		setTimeout(() => toast.remove(), duration);
+	}
+	return toast;
+}
+
+function showLoginView(errorMessage = "") {
+	document.getElementById("login-view").hidden = false;
+	document.getElementById("app-shell").hidden = true;
+	const errEl = document.getElementById("login-error");
+	if (errorMessage) {
+		errEl.textContent = errorMessage;
+		errEl.hidden = false;
+	} else {
+		errEl.hidden = true;
+	}
+	setTimeout(() => document.getElementById("token-input")?.focus(), 40);
+}
+
+function showAppShell() {
+	document.getElementById("login-view").hidden = true;
+	document.getElementById("app-shell").hidden = false;
+}
+
+function updateBannersAndChrome() {
+	const offlineBanner = document.getElementById("offline-banner");
+	const offlineText = document.getElementById("offline-banner-text");
+	const isOffline = !navigator.onLine || state.fromCache;
+
+	if (isOffline) {
+		if (state.fromCache) {
+			if (state.cachedAt) {
+				offlineText.innerHTML = `מצב לא מקוון — מוצגים נתונים שמורים מ־<bdi dir="ltr" class="nowrap tnum">${escapeHtml(formatFullDateTime(state.cachedAt))}</bdi>`;
+			} else {
+				offlineText.textContent = "מצב לא מקוון — מוצגים נתונים שמורים";
+			}
+		} else {
+			offlineText.textContent = "אין חיבור לאינטרנט — שינויים לא יישמרו עד לחזרת החיבור";
+		}
+		offlineBanner.hidden = false;
+	} else {
+		offlineBanner.hidden = true;
+	}
+
+	const openCount = (state.data?.assignments ?? []).filter((a) => !a.done).length;
+	for (const id of ["nav-badge-open", "tabbar-badge-open"]) {
+		const badge = document.getElementById(id);
+		if (badge) {
+			badge.textContent = String(openCount);
+			badge.hidden = openCount === 0;
+		}
+	}
+
+	const hasPending = (state.data?.pendingActionCount ?? 0) > 0;
+	for (const id of ["nav-dot-pending", "tabbar-dot-pending"]) {
+		const dot = document.getElementById(id);
+		if (dot) dot.hidden = !hasPending;
+	}
+
+	const syncDot = document.getElementById("sidebar-sync-dot");
+	const syncText = document.getElementById("sidebar-sync-text");
+	if (syncDot && syncText) {
+		if (isOffline) {
+			syncDot.className = "status-dot warn";
+			syncText.textContent = "לא מקוון";
+		} else if (state.data?.lastSync) {
+			syncDot.className = "status-dot ok";
+			syncText.textContent = `סונכרן ${formatRelativeTime(state.data.lastSync.at)}`;
+		} else {
+			syncDot.className = "status-dot";
+			syncText.textContent = "ממתין לסנכרון";
+		}
+	}
+}
+
+function setActiveView(viewName, {pushHash = true} = {}) {
+	if (!VALID_VIEWS.has(viewName)) viewName = "assignments";
+	state.view = viewName;
+
+	document.querySelectorAll("[data-nav]").forEach((btn) => {
+		btn.classList.toggle("active", btn.dataset.nav === viewName);
+	});
+	document.getElementById("mobile-view-title").textContent = VIEW_TITLES[viewName];
+
+	for (const v of VALID_VIEWS) {
+		const el = document.getElementById(`view-${v}`);
+		if (el) el.hidden = v !== viewName;
+	}
+
+	if (pushHash) {
+		const url = new URL(window.location.href);
+		url.searchParams.set("view", viewName);
+		history.replaceState(null, "", url);
+	}
+
+	renderCurrentView();
+
+	if (viewName === "status" && getToken()) {
+		syncPushState();
+	}
+
+	if (state.fromCache && navigator.onLine !== false && state.data !== null && getToken()) {
+		if (Date.now() - state.lastFetchAt > 1_000) {
+			refreshDashboard({silent: true});
+		}
+	}
+}
+
+function renderCurrentView() {
+	updateBannersAndChrome();
+	if (state.view === "assignments") {
+		renderAssignmentsContent(state);
+	} else if (state.view === "grades") {
+		renderGradesView(document.getElementById("view-grades"), state);
+	} else if (state.view === "status") {
+		renderStatusView(document.getElementById("view-status"), state);
+	}
+}
+
+function setRefreshingUi(active) {
+	for (const id of ["desktop-refresh-btn", "mobile-refresh-btn"]) {
+		const btn = document.getElementById(id);
+		if (!btn) continue;
+		const svg = btn.querySelector("svg");
+		if (svg) svg.classList.toggle("spin", active);
+	}
+}
+
+function scheduleCacheHealRetry() {
+	if (navigator.onLine === false || state.cacheRetryTimer !== null) return;
+	const now = Date.now();
+	if (now - state.lastCacheRetryAt < 15_000) return;
+
+	state.cacheRetryTimer = setTimeout(() => {
+		state.cacheRetryTimer = null;
+		if (state.fromCache && navigator.onLine !== false && getToken()) {
+			state.lastCacheRetryAt = Date.now();
+			refreshDashboard({silent: true});
+		}
+	}, 5_000);
+}
+
+async function refreshDashboard({silent = false} = {}) {
+	const token = getToken();
+	if (!token) {
+		showLoginView();
+		return false;
+	}
+
+	if (!silent) state.loading = true;
+	setRefreshingUi(true);
+	const errorBanner = document.getElementById("error-banner");
+
+	try {
+		const {data, fromCache, cachedAt} = await fetchDashboard(token);
+		state.data = data;
+		state.fromCache = fromCache;
+		state.cachedAt = cachedAt;
+		state.lastFetchAt = Date.now();
+		state.loading = false;
+		errorBanner.hidden = true;
+		if (fromCache) {
+			scheduleCacheHealRetry();
+		} else if (state.cacheRetryTimer !== null) {
+			clearTimeout(state.cacheRetryTimer);
+			state.cacheRetryTimer = null;
+		}
+		renderCurrentView();
+		if (state.pendingFocusUid) {
+			const targetUid = state.pendingFocusUid;
+			state.pendingFocusUid = null;
+			focusAssignmentByUid(targetUid);
+		}
+		if (state.view === "status") {
+			syncPushState();
+		}
+		return true;
+	} catch (err) {
+		state.loading = false;
+		if (err instanceof ApiError && err.status === 401) {
+			clearToken();
+			state.data = null;
+			showLoginView(err.message);
+			return false;
+		}
+		if (!state.data) {
+			document.getElementById("error-banner-text").textContent = err.message || "שגיאה בטעינת הנתונים";
+			errorBanner.hidden = false;
+		} else if (!silent) {
+			showToast(err.message || "עדכון הנתונים נכשל");
+		}
+		renderCurrentView();
+		return false;
+	} finally {
+		setRefreshingUi(false);
+	}
+}
+
+async function applyOptimisticAction(uid, action, {allowUndoToast = true} = {}) {
+	const assignments = state.data?.assignments;
+	if (!assignments) return;
+	const item = assignments.find((a) => a.uid === uid);
+	if (!item) return;
+
+	const prevDone = item.done;
+	const prevPinned = item.pinned;
+	const prevPendingCount = state.data.pendingActionCount ?? 0;
+
+	if (action === "done") item.done = true;
+	else if (action === "undone") item.done = false;
+	else if (action === "pin") item.pinned = true;
+	else if (action === "unpin") item.pinned = false;
+
+	state.data.pendingActionCount = prevPendingCount + 1;
+	renderCurrentView();
+
+	const reverseMap = {
+		done: "undone",
+		undone: "done",
+		pin: "unpin",
+		unpin: "pin",
+	};
+	const labelMap = {
+		done: "המטלה סומנה כהושלמה",
+		undone: "המטלה הוחזרה לפתוחות",
+		pin: "המטלה ננעצה",
+		unpin: "הנעיצה הוסרה",
+	};
+
+	if (allowUndoToast) {
+		showToast(labelMap[action], {
+			actionLabel: "בטל",
+			onAction: () => applyOptimisticAction(uid, reverseMap[action], {allowUndoToast: false}),
+		});
+	}
+
+	try {
+		const res = await postAssignmentAction(uid, action);
+		if (res?.assignment) {
+			Object.assign(item, res.assignment);
+		}
+		renderCurrentView();
+	} catch (err) {
+		// Revert optimistic update
+		item.done = prevDone;
+		item.pinned = prevPinned;
+		state.data.pendingActionCount = prevPendingCount;
+		renderCurrentView();
+		if (err instanceof ApiError && err.status === 401) {
+			clearToken();
+			showLoginView(err.message);
+			return;
+		}
+		showToast(err.message || "שמירת הפעולה נכשלה — השינוי בוטל");
+	}
+}
+
+function setupSwipeGestures() {
+	const viewEl = document.getElementById("view-assignments");
+	let activeCard = null;
+	let activeWrap = null;
+	let bgEl = null;
+	let startX = 0;
+	let startY = 0;
+	let currentDx = 0;
+	let swiping = false;
+
+	viewEl.addEventListener(
+		"touchstart",
+		(e) => {
+			if (e.touches.length !== 1) return;
+			const card = e.target.closest(".assignment-card");
+			if (!card || e.target.closest("button, a")) return;
+			activeCard = card;
+			activeWrap = card.closest(".assignment-swipe-wrap");
+			bgEl = activeWrap?.querySelector(".assignment-swipe-bg") ?? null;
+			startX = e.touches[0].clientX;
+			startY = e.touches[0].clientY;
+			currentDx = 0;
+			swiping = false;
+		},
+		{passive: true}
+	);
+
+	viewEl.addEventListener(
+		"touchmove",
+		(e) => {
+			if (!activeCard || e.touches.length !== 1) return;
+			const dx = e.touches[0].clientX - startX;
+			const dy = e.touches[0].clientY - startY;
+
+			if (!swiping) {
+				if (Math.abs(dy) > 12 && Math.abs(dy) > Math.abs(dx)) {
+					activeCard = null;
+					return;
+				}
+				if (Math.abs(dx) > 14 && Math.abs(dx) > Math.abs(dy) * 1.25) {
+					swiping = true;
+					activeCard.style.transition = "none";
+				} else {
+					return;
+				}
+			}
+
+			e.preventDefault();
+			currentDx = Math.max(-140, Math.min(140, dx));
+			activeCard.style.transform = `translate3d(${currentDx}px, 0, 0)`;
+			if (bgEl) {
+				bgEl.style.opacity = String(Math.min(1, Math.abs(currentDx) / 88));
+			}
+		},
+		{passive: false}
+	);
+
+	const endSwipe = () => {
+		if (!activeCard) return;
+		const card = activeCard;
+		const bg = bgEl;
+		const didCompleteSwipe = swiping && Math.abs(currentDx) >= 90;
+		const uid = card.dataset.uid;
+		const isDone = card.dataset.done === "1";
+
+		card.style.transition = "transform 160ms cubic-bezier(0.16, 1, 0.3, 1)";
+		card.style.transform = "translate3d(0, 0, 0)";
+		if (bg) bg.style.opacity = "0";
+
+		activeCard = null;
+		activeWrap = null;
+		bgEl = null;
+		swiping = false;
+		currentDx = 0;
+
+		if (didCompleteSwipe && uid) {
+			applyOptimisticAction(uid, isDone ? "undone" : "done");
+		}
+	};
+
+	viewEl.addEventListener("touchend", endSwipe, {passive: true});
+	viewEl.addEventListener("touchcancel", endSwipe, {passive: true});
+}
+
+function setupPullToRefresh() {
+	const indicator = document.getElementById("ptr-indicator");
+	const ptrText = document.getElementById("ptr-text");
+	let startY = 0;
+	let pulling = false;
+	let distance = 0;
+
+	document.addEventListener(
+		"touchstart",
+		(e) => {
+			if (window.scrollY > 2 || e.touches.length !== 1 || state.cmdOpen) return;
+			if (e.target.closest(".assignment-card")) {
+				// Allow vertical pull if starting at top
+			}
+			startY = e.touches[0].clientY;
+			pulling = true;
+			distance = 0;
+		},
+		{passive: true}
+	);
+
+	document.addEventListener(
+		"touchmove",
+		(e) => {
+			if (!pulling || window.scrollY > 2) return;
+			const dy = e.touches[0].clientY - startY;
+			if (dy <= 0) {
+				indicator.style.height = "0px";
+				indicator.classList.remove("active");
+				return;
+			}
+			if (dy > 18) {
+				distance = Math.min(82, (dy - 18) * 0.55);
+				indicator.style.height = `${distance}px`;
+				indicator.classList.add("active");
+				ptrText.textContent = distance >= 56 ? "שחרר לרענון" : "משוך לרענון";
+			}
+		},
+		{passive: true}
+	);
+
+	document.addEventListener(
+		"touchend",
+		async () => {
+			if (!pulling) return;
+			pulling = false;
+			if (distance >= 56) {
+				indicator.style.height = "44px";
+				indicator.classList.add("loading");
+				ptrText.textContent = "מרענן...";
+				await refreshDashboard();
+				indicator.classList.remove("loading");
+			}
+			indicator.style.height = "0px";
+			indicator.classList.remove("active");
+			distance = 0;
+		},
+		{passive: true}
+	);
+}
+
+// Command Palette (Ctrl+K)
+function fuzzyScore(text, query) {
+	if (!query) return 1;
+	const t = text.toLowerCase();
+	const q = query.toLowerCase();
+	const idx = t.indexOf(q);
+	if (idx !== -1) return 100 - idx;
+	// Subsequence match
+	let qi = 0;
+	for (let ti = 0; ti < t.length && qi < q.length; ti++) {
+		if (t[ti] === q[qi]) qi++;
+	}
+	return qi === q.length ? 30 : 0;
+}
+
+function buildCommandResults(query) {
+	const actions = [
+		{type: "nav", view: "assignments", title: "עבור למטלות", sub: "תצוגת לוח זמנים"},
+		{type: "nav", view: "grades", title: "עבור לציונים", sub: "ממוצע אקדמי וגרף"},
+		{type: "nav", view: "status", title: "עבור לסטטוס והגדרות", sub: "סנכרון וערכת נושא"},
+		{type: "refresh", title: "רענן נתונים מהענן", sub: "סנכרון מיידי"},
+		{type: "theme", title: "החלף ערכת נושא (כהה / בהיר)", sub: "עיצוב"},
+	];
+
+	const coursesMap = new Map((state.data?.courses ?? []).map((c) => [c.num, c.name]));
+	const assignmentItems = (state.data?.assignments ?? []).map((a) => {
+		const cName = a.course || (a.courseNum ? coursesMap.get(a.courseNum) : "") || "";
+		return {
+			type: "assignment",
+			uid: a.uid,
+			done: a.done,
+			dueAt: a.dueAt ?? null,
+			title: a.title,
+			sub: `${SYSTEM_LABELS[a.sys] || a.sys}${cName ? ` • ${cName}` : ""}`,
+			searchStr: `${a.title} ${cName} ${a.courseNum || ""} ${SYSTEM_LABELS[a.sys] || ""}`,
+		};
+	});
+
+	const matchedActions = actions
+		.map((a) => ({item: a, score: fuzzyScore(`${a.title} ${a.sub}`, query)}))
+		.filter((x) => x.score > 0)
+		.sort((a, b) => b.score - a.score)
+		.map((x) => x.item);
+
+	const matchedAssignments = assignmentItems
+		.map((a) => ({item: a, score: fuzzyScore(a.searchStr, query)}))
+		.filter((x) => x.score > 0)
+		.sort((a, b) => {
+			if (a.item.done !== b.item.done) return a.item.done ? 1 : -1;
+			if (b.score !== a.score) return b.score - a.score;
+			const aDue = a.item.dueAt ?? Number.POSITIVE_INFINITY;
+			const bDue = b.item.dueAt ?? Number.POSITIVE_INFINITY;
+			return aDue - bDue || a.item.title.localeCompare(b.item.title, "he");
+		})
+		.slice(0, 12)
+		.map((x) => x.item);
+
+	return {matchedActions, matchedAssignments};
+}
+
+function renderCommandPalette() {
+	const input = document.getElementById("cmd-input");
+	const resultsEl = document.getElementById("cmd-results");
+	const query = input.value.trim();
+	const {matchedAssignments, matchedActions} = buildCommandResults(query);
+	const flat = [...matchedAssignments, ...matchedActions];
+	state.cmdItems = flat;
+	if (state.cmdSelectedIndex >= flat.length) {
+		state.cmdSelectedIndex = Math.max(0, flat.length - 1);
+	}
+
+	if (flat.length === 0) {
+		resultsEl.innerHTML = `<div class="empty-text" style="padding:20px; text-align:center;">לא נמצאו תוצאות</div>`;
+		return;
+	}
+
+	let idx = 0;
+	let html = "";
+	if (matchedAssignments.length > 0) {
+		html += `<div class="cmd-group-label">מטלות</div>`;
+		for (const item of matchedAssignments) {
+			const selected = idx === state.cmdSelectedIndex ? "selected" : "";
+			html += `
+				<button type="button" class="cmd-item ${selected}" data-cmd-idx="${idx}" role="option" aria-selected="${Boolean(selected)}">
+					<span>${item.done ? "✓ " : ""}${escapeHtml(item.title)}</span>
+					<span class="cmd-item-sub">${escapeHtml(item.sub)}</span>
+				</button>
+			`;
+			idx++;
+		}
+	}
+	if (matchedActions.length > 0) {
+		html += `<div class="cmd-group-label">פעולות וניווט</div>`;
+		for (const item of matchedActions) {
+			const selected = idx === state.cmdSelectedIndex ? "selected" : "";
+			html += `
+				<button type="button" class="cmd-item ${selected}" data-cmd-idx="${idx}" role="option" aria-selected="${Boolean(selected)}">
+					<span>${escapeHtml(item.title)}</span>
+					<span class="cmd-item-sub">${escapeHtml(item.sub)}</span>
+				</button>
+			`;
+			idx++;
+		}
+	}
+	resultsEl.innerHTML = html;
+}
+
+function openCommandPalette() {
+	if (!getToken()) return;
+	state.cmdOpen = true;
+	state.cmdSelectedIndex = 0;
+	const backdrop = document.getElementById("cmd-backdrop");
+	const input = document.getElementById("cmd-input");
+	backdrop.hidden = false;
+	input.value = "";
+	renderCommandPalette();
+	setTimeout(() => input.focus(), 10);
+}
+
+function closeCommandPalette() {
+	state.cmdOpen = false;
+	document.getElementById("cmd-backdrop").hidden = true;
+}
+
+function focusAssignmentByUid(uid) {
+	if (!uid) return;
+	const item = state.data?.assignments?.find((a) => a.uid === uid);
+	if (!item) return;
+	state.assignTab = item.done ? "done" : "open";
+	state.sysFilter = "all";
+	state.courseFilter = "";
+	state.searchQuery = "";
+	state.expandedUids.add(item.uid);
+	state.highlightUid = item.uid;
+	setActiveView("assignments");
+	requestAnimationFrame(() => {
+		const card = document.querySelector(`.assignment-card[data-uid="${CSS.escape(item.uid)}"]`);
+		card?.scrollIntoView({behavior: "smooth", block: "center"});
+		setTimeout(() => {
+			state.highlightUid = null;
+			card?.classList.remove("is-highlight");
+		}, 1800);
+	});
+}
+
+function executeCommandItem(item) {
+	if (!item) return;
+	closeCommandPalette();
+	if (item.type === "nav") {
+		setActiveView(item.view);
+	} else if (item.type === "refresh") {
+		refreshDashboard();
+	} else if (item.type === "theme") {
+		const resolved = document.documentElement.dataset.resolvedTheme;
+		setThemePref(resolved === "dark" ? "light" : "dark");
+		if (state.view === "status") renderCurrentView();
+	} else if (item.type === "assignment") {
+		focusAssignmentByUid(item.uid);
+	}
+}
+
+function registerServiceWorker() {
+	if (!("serviceWorker" in navigator)) return;
+
+	navigator.serviceWorker
+		.register("/sw.js")
+		.then((reg) => {
+			if (reg.waiting) {
+				promptSwUpdate(reg);
+			}
+			reg.addEventListener("updatefound", () => {
+				const newWorker = reg.installing;
+				if (!newWorker) return;
+				newWorker.addEventListener("statechange", () => {
+					if (newWorker.state === "installed" && navigator.serviceWorker.controller) {
+						promptSwUpdate(reg);
+					}
+				});
+			});
+		})
+		.catch((err) => console.warn("SW registration failed:", err));
+
+	let refreshing = false;
+	navigator.serviceWorker.addEventListener("controllerchange", () => {
+		if (refreshing) return;
+		refreshing = true;
+		window.location.reload();
+	});
+
+	navigator.serviceWorker.addEventListener("message", (event) => {
+		if (event.data?.type === "OPEN_ASSIGNMENT" && event.data.uid) {
+			if (state.data) {
+				focusAssignmentByUid(event.data.uid);
+			} else {
+				state.pendingFocusUid = event.data.uid;
+			}
+		}
+	});
+}
+
+async function syncPushState() {
+	if (!getToken()) return;
+	try {
+		const [statusRes, sub] = await Promise.all([
+			fetchPushStatus(),
+			"serviceWorker" in navigator && "PushManager" in window
+				? navigator.serviceWorker.ready.then((r) => r.pushManager.getSubscription()).catch(() => null)
+				: Promise.resolve(null),
+		]);
+		state.pushStatus = statusRes;
+		state.pushDeviceSubscribed = Boolean(sub);
+		state.pushDeviceEndpoint = sub?.endpoint ?? null;
+		if (state.view === "status") renderCurrentView();
+	} catch (err) {
+		if (err instanceof ApiError && err.status === 401) {
+			clearToken();
+			showLoginView(err.message);
+		}
+	}
+}
+
+async function handleEnablePush() {
+	state.pushBusy = true;
+	state.pushFeedback = null;
+	renderCurrentView();
+	try {
+		let perm = Notification.permission;
+		if (perm === "default") {
+			perm = await Notification.requestPermission();
+		}
+		if (perm !== "granted") {
+			state.pushFeedback = {ok: false, text: "לא ניתנה הרשאה להתראות בדפדפן"};
+			return;
+		}
+		if (!state.pushStatus?.vapidPublicKey) {
+			state.pushStatus = await fetchPushStatus();
+		}
+		if (!state.pushStatus?.configured || !state.pushStatus?.vapidPublicKey) {
+			state.pushFeedback = {ok: false, text: "מפתחות VAPID אינם מוגדרים בשרת"};
+			return;
+		}
+		const reg = await navigator.serviceWorker.ready;
+		let sub = await reg.pushManager.getSubscription();
+		if (!sub) {
+			sub = await reg.pushManager.subscribe({
+				userVisibleOnly: true,
+				applicationServerKey: urlBase64ToUint8Array(state.pushStatus.vapidPublicKey),
+			});
+		}
+		const subRes = await subscribePush(sub.toJSON(), navigator.userAgent);
+		state.pushDeviceSubscribed = true;
+		state.pushDeviceEndpoint = sub.endpoint;
+		state.pushStatus = {
+			...state.pushStatus,
+			subscriptionCount: subRes.subscriptionCount,
+		};
+		state.pushFeedback = {ok: true, text: "התראות Push הופעלו במכשיר זה"};
+	} catch (err) {
+		state.pushFeedback = {ok: false, text: err.message || "הפעלת ההתראות נכשלה"};
+	} finally {
+		state.pushBusy = false;
+		renderCurrentView();
+	}
+}
+
+async function handleDisablePush() {
+	state.pushBusy = true;
+	state.pushFeedback = null;
+	renderCurrentView();
+	try {
+		const reg = await navigator.serviceWorker.ready;
+		const sub = await reg.pushManager.getSubscription();
+		if (sub) {
+			const res = await unsubscribePush(sub.endpoint);
+			await sub.unsubscribe().catch(() => {});
+			if (state.pushStatus) {
+				state.pushStatus = {...state.pushStatus, subscriptionCount: res.subscriptionCount};
+			}
+		} else if (state.pushDeviceEndpoint) {
+			const res = await unsubscribePush(state.pushDeviceEndpoint);
+			if (state.pushStatus) {
+				state.pushStatus = {...state.pushStatus, subscriptionCount: res.subscriptionCount};
+			}
+		}
+		state.pushDeviceSubscribed = false;
+		state.pushDeviceEndpoint = null;
+		state.pushFeedback = {ok: true, text: "התראות כובו במכשיר זה"};
+	} catch (err) {
+		state.pushFeedback = {ok: false, text: err.message || "כיבוי ההתראות נכשל"};
+	} finally {
+		state.pushBusy = false;
+		renderCurrentView();
+	}
+}
+
+async function handleTestPush() {
+	state.pushBusy = true;
+	state.pushFeedback = null;
+	renderCurrentView();
+	try {
+		const res = await sendTestPush(state.pushDeviceEndpoint);
+		if (state.pushStatus) {
+			const nextCount = Math.max(0, (state.pushStatus.subscriptionCount ?? 0) - (res.removed ?? 0));
+			state.pushStatus = {...state.pushStatus, subscriptionCount: nextCount};
+		}
+		if (res.sent > 0) {
+			state.pushFeedback = {ok: true, text: `התראת בדיקה נשלחה בהצלחה (${res.sent})`};
+		} else {
+			state.pushFeedback = {
+				ok: false,
+				text: res.errors?.[0] || "לא נשלחה התראה — ייתכן שהמנוי פג תוקף",
+			};
+		}
+	} catch (err) {
+		state.pushFeedback = {ok: false, text: err.message || "שליחת התראת הבדיקה נכשלה"};
+	} finally {
+		state.pushBusy = false;
+		renderCurrentView();
+	}
+}
+
+function promptSwUpdate(reg) {
+	if (state.swWaitingReg === reg) return;
+	state.swWaitingReg = reg;
+	showToast("גרסה חדשה זמינה", {
+		actionLabel: "רענן",
+		duration: 0,
+		onAction: () => {
+			reg.waiting?.postMessage({type: "SKIP_WAITING"});
+		},
+	});
+}
+
+function bindEvents() {
+	// Login form
+	const tokenInput = document.getElementById("token-input");
+	const toggleVisBtn = document.getElementById("toggle-token-vis");
+	toggleVisBtn.innerHTML = ICONS.eye;
+	toggleVisBtn.addEventListener("click", () => {
+		const isHidden = tokenInput.type === "password";
+		tokenInput.type = isHidden ? "text" : "password";
+		toggleVisBtn.innerHTML = isHidden ? ICONS.eyeOff : ICONS.eye;
+	});
+
+	document.getElementById("login-form").addEventListener("submit", async (e) => {
+		e.preventDefault();
+		const token = tokenInput.value.trim();
+		const errEl = document.getElementById("login-error");
+		const submitBtn = document.getElementById("login-submit");
+		const submitLabel = document.getElementById("login-submit-label");
+
+		if (!token) {
+			errEl.textContent = "נא להזין טוקן סנכרון";
+			errEl.hidden = false;
+			return;
+		}
+
+		errEl.hidden = true;
+		submitBtn.disabled = true;
+		submitLabel.textContent = "מאמת טוקן...";
+
+		try {
+			const {data, fromCache, cachedAt} = await fetchDashboard(token);
+			setToken(token);
+			tokenInput.value = "";
+			state.data = data;
+			state.fromCache = fromCache;
+			state.cachedAt = cachedAt;
+			state.lastFetchAt = Date.now();
+			showAppShell();
+			renderCurrentView();
+		} catch (err) {
+			errEl.textContent = err.message || "התחברות נכשלה";
+			errEl.hidden = false;
+		} finally {
+			submitBtn.disabled = false;
+			submitLabel.textContent = "התחברות וסנכרון";
+		}
+	});
+
+	// Navigation buttons
+	document.querySelectorAll("[data-nav]").forEach((btn) => {
+		btn.addEventListener("click", () => setActiveView(btn.dataset.nav));
+	});
+
+	// Refresh buttons
+	for (const id of ["desktop-refresh-btn", "mobile-refresh-btn", "error-retry-btn"]) {
+		document.getElementById(id)?.addEventListener("click", () => refreshDashboard());
+	}
+
+	// Assignments view events
+	const assignView = document.getElementById("view-assignments");
+	assignView.addEventListener("click", (e) => {
+		const tabBtn = e.target.closest("[data-assign-tab]");
+		if (tabBtn) {
+			state.assignTab = tabBtn.dataset.assignTab;
+			renderAssignmentsContent(state);
+			return;
+		}
+		const chipBtn = e.target.closest("[data-sys-filter]");
+		if (chipBtn) {
+			state.sysFilter = chipBtn.dataset.sysFilter;
+			renderAssignmentsContent(state);
+			return;
+		}
+		if (e.target.closest("#assignments-search-clear")) {
+			state.searchQuery = "";
+			renderAssignmentsContent(state);
+			document.getElementById("assignments-search")?.focus();
+			return;
+		}
+		if (e.target.closest("#reset-filters-btn")) {
+			state.sysFilter = "all";
+			state.courseFilter = "";
+			state.searchQuery = "";
+			renderAssignmentsContent(state);
+			return;
+		}
+		const actionEl = e.target.closest("[data-action]");
+		if (actionEl) {
+			const uid = actionEl.dataset.uid;
+			const action = actionEl.dataset.action;
+			const item = state.data?.assignments?.find((a) => a.uid === uid);
+			if (!item) return;
+
+			if (action === "toggle-done") {
+				applyOptimisticAction(uid, item.done ? "undone" : "done");
+			} else if (action === "toggle-pin") {
+				applyOptimisticAction(uid, item.pinned ? "unpin" : "pin");
+			} else if (action === "toggle-expand") {
+				if (state.expandedUids.has(uid)) state.expandedUids.delete(uid);
+				else state.expandedUids.add(uid);
+				renderAssignmentsContent(state);
+			}
+		}
+	});
+
+	assignView.addEventListener("input", (e) => {
+		if (e.target.id === "assignments-search") {
+			state.searchQuery = e.target.value;
+			renderAssignmentsContent(state);
+		}
+	});
+
+	assignView.addEventListener("change", (e) => {
+		if (e.target.id === "assignments-course-filter") {
+			state.courseFilter = e.target.value;
+			renderAssignmentsContent(state);
+		}
+	});
+
+	// Grades view events
+	const gradesView = document.getElementById("view-grades");
+	gradesView.addEventListener("click", (e) => {
+		const scopeBtn = e.target.closest("[data-grades-scope]");
+		if (scopeBtn) {
+			state.gradesScope = scopeBtn.dataset.gradesScope;
+			renderCurrentView();
+			return;
+		}
+		if (e.target.closest("#reset-grade-selection")) {
+			state.selectedCourseOverrides.clear();
+			renderCurrentView();
+		}
+	});
+
+	gradesView.addEventListener("change", (e) => {
+		const id = e.target.dataset?.gradeSelect;
+		if (id) {
+			state.selectedCourseOverrides.set(id, e.target.checked);
+			renderCurrentView();
+		}
+	});
+
+	// Status / Settings view events
+	const statusView = document.getElementById("view-status");
+	statusView.addEventListener("click", async (e) => {
+		const themeBtn = e.target.closest("[data-theme-pref]");
+		if (themeBtn) {
+			setThemePref(themeBtn.dataset.themePref);
+			renderCurrentView();
+			return;
+		}
+		if (e.target.closest("#status-refresh-btn")) {
+			refreshDashboard();
+			return;
+		}
+		if (e.target.closest("#install-pwa-btn") && state.deferredInstallPrompt) {
+			const promptEvt = state.deferredInstallPrompt;
+			state.deferredInstallPrompt = null;
+			promptEvt.prompt();
+			await promptEvt.userChoice.catch(() => {});
+			renderCurrentView();
+			return;
+		}
+		if (e.target.closest("#push-enable-btn")) {
+			handleEnablePush();
+			return;
+		}
+		if (e.target.closest("#push-disable-btn")) {
+			handleDisablePush();
+			return;
+		}
+		if (e.target.closest("#push-test-btn")) {
+			handleTestPush();
+			return;
+		}
+		if (e.target.closest("#logout-btn")) {
+			clearToken();
+			if (state.cacheRetryTimer !== null) {
+				clearTimeout(state.cacheRetryTimer);
+				state.cacheRetryTimer = null;
+			}
+			state.data = null;
+			state.pushStatus = null;
+			state.pushDeviceSubscribed = false;
+			state.pushDeviceEndpoint = null;
+			state.pushFeedback = null;
+			state.selectedCourseOverrides.clear();
+			state.expandedUids.clear();
+			showLoginView();
+		}
+	});
+
+	statusView.addEventListener("change", async (e) => {
+		const prefKey = e.target.dataset?.pushPref;
+		if (!prefKey || !state.pushStatus) return;
+		const checked = e.target.checked;
+		const prevPrefs = {...state.pushStatus.prefs};
+		state.pushStatus = {
+			...state.pushStatus,
+			prefs: {...prevPrefs, [prefKey]: checked},
+		};
+		try {
+			const res = await updatePushPrefs({[prefKey]: checked});
+			if (res?.prefs) {
+				state.pushStatus = {...state.pushStatus, prefs: res.prefs};
+			}
+		} catch (err) {
+			state.pushStatus = {...state.pushStatus, prefs: prevPrefs};
+			renderCurrentView();
+			showToast(err.message || "שמירת העדפות ההתראות נכשלה");
+		}
+	});
+
+	// Command Palette events
+	document.getElementById("desktop-cmd-btn")?.addEventListener("click", openCommandPalette);
+	document.getElementById("mobile-cmd-btn")?.addEventListener("click", openCommandPalette);
+	document.getElementById("cmd-backdrop")?.addEventListener("click", (e) => {
+		if (e.target.id === "cmd-backdrop") closeCommandPalette();
+	});
+	document.getElementById("cmd-input")?.addEventListener("input", () => {
+		state.cmdSelectedIndex = 0;
+		renderCommandPalette();
+	});
+	document.getElementById("cmd-results")?.addEventListener("click", (e) => {
+		const itemBtn = e.target.closest("[data-cmd-idx]");
+		if (!itemBtn) return;
+		const idx = Number(itemBtn.dataset.cmdIdx);
+		executeCommandItem(state.cmdItems[idx]);
+	});
+
+	// Global keyboard shortcuts (Ctrl+K, /, Arrow/Enter/Esc in palette)
+	document.addEventListener("keydown", (e) => {
+		if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+			e.preventDefault();
+			if (state.cmdOpen) closeCommandPalette();
+			else openCommandPalette();
+			return;
+		}
+
+		if (state.cmdOpen) {
+			if (e.key === "Escape") {
+				e.preventDefault();
+				closeCommandPalette();
+			} else if (e.key === "ArrowDown") {
+				e.preventDefault();
+				if (state.cmdItems.length > 0) {
+					state.cmdSelectedIndex = (state.cmdSelectedIndex + 1) % state.cmdItems.length;
+					renderCommandPalette();
+				}
+			} else if (e.key === "ArrowUp") {
+				e.preventDefault();
+				if (state.cmdItems.length > 0) {
+					state.cmdSelectedIndex = (state.cmdSelectedIndex - 1 + state.cmdItems.length) % state.cmdItems.length;
+					renderCommandPalette();
+				}
+			} else if (e.key === "Enter") {
+				e.preventDefault();
+				executeCommandItem(state.cmdItems[state.cmdSelectedIndex]);
+			}
+			return;
+		}
+
+		// Press "/" on desktop to focus search
+		if (
+			e.key === "/" &&
+			!e.ctrlKey &&
+			!e.metaKey &&
+			!e.altKey &&
+			!["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement?.tagName)
+		) {
+			if (getToken()) {
+				e.preventDefault();
+				if (state.view !== "assignments") setActiveView("assignments");
+				document.getElementById("assignments-search")?.focus();
+			}
+		}
+	});
+
+	// Online / Offline & Visibility / Periodic Auto-refresh
+	window.addEventListener("online", () => {
+		updateBannersAndChrome();
+		if (getToken()) refreshDashboard({silent: true});
+	});
+	window.addEventListener("offline", () => updateBannersAndChrome());
+
+	document.addEventListener("visibilitychange", () => {
+		if (document.visibilityState === "visible" && getToken()) {
+			if (Date.now() - state.lastFetchAt > 5_000) {
+				refreshDashboard({silent: true});
+			}
+		}
+	});
+
+	setInterval(() => {
+		if (document.visibilityState === "visible" && getToken()) {
+			refreshDashboard({silent: true});
+		}
+	}, 60_000);
+
+	// Live 1-second countdown ticker for next deadline
+	setInterval(() => {
+		if (state.view !== "assignments" || state.nextDeadlineDueAt === null) return;
+		const el = document.getElementById("next-deadline-countdown");
+		if (el) {
+			el.textContent = formatCountdown(state.nextDeadlineDueAt, Date.now());
+		}
+	}, 1_000);
+
+	// System theme change listener
+	window.matchMedia?.("(prefers-color-scheme: dark)")?.addEventListener("change", () => {
+		applyTheme();
+	});
+
+	// PWA install prompt capture
+	window.addEventListener("beforeinstallprompt", (e) => {
+		e.preventDefault();
+		state.deferredInstallPrompt = e;
+		if (state.view === "status") renderCurrentView();
+	});
+	window.addEventListener("appinstalled", () => {
+		state.deferredInstallPrompt = null;
+		if (state.view === "status") renderCurrentView();
+		showToast("Technion++ Cloud הותקנה בהצלחה");
+	});
+}
+
+function init() {
+	applyTheme();
+	hydrateStaticIcons();
+	renderAssignmentsShell(document.getElementById("view-assignments"));
+	bindEvents();
+	setupSwipeGestures();
+	setupPullToRefresh();
+	registerServiceWorker();
+
+	const params = new URLSearchParams(window.location.search);
+	const urlView = params.get("view");
+	if (urlView && VALID_VIEWS.has(urlView)) {
+		state.view = urlView;
+	}
+	const urlUid = params.get("uid");
+	if (urlUid) {
+		state.pendingFocusUid = urlUid;
+		params.delete("uid");
+		const cleanUrl = `${window.location.pathname}${params.toString() ? `?${params.toString()}` : ""}`;
+		history.replaceState(null, "", cleanUrl);
+	}
+
+	if (getToken()) {
+		showAppShell();
+		setActiveView(state.view, {pushHash: false});
+		refreshDashboard();
+	} else {
+		showLoginView();
+	}
+}
+
+init();

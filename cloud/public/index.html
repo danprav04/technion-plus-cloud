@@ -1,0 +1,217 @@
+<!doctype html>
+<html dir="rtl" lang="he" data-theme="system" data-resolved-theme="dark">
+	<head>
+		<meta charset="utf-8" />
+		<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+		<meta name="theme-color" content="#08090A" />
+		<meta name="description" content="Technion++ Cloud — מעקב מטלות, דדליינים וציונים אישי" />
+		<meta name="apple-mobile-web-app-capable" content="yes" />
+		<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+		<meta name="apple-mobile-web-app-title" content="Technion++" />
+		<title>Technion++ Cloud</title>
+		<link rel="manifest" href="/manifest.webmanifest" />
+		<link rel="icon" type="image/png" sizes="32x32" href="/icons/favicon-32.png" />
+		<link rel="icon" type="image/svg+xml" href="/icons/icon.svg" />
+		<link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
+		<link rel="preconnect" href="https://fonts.googleapis.com" />
+		<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+		<link
+			rel="stylesheet"
+			href="https://fonts.googleapis.com/css2?family=Heebo:wght@400;500;600&display=swap"
+		/>
+		<link rel="stylesheet" href="/css/app.css" />
+	</head>
+	<body>
+		<!-- Subtle ambient background glow orbs (GPU-only transform/opacity) -->
+		<div class="ambient-bg" aria-hidden="true">
+			<div class="ambient-orb orb-1"></div>
+			<div class="ambient-orb orb-2"></div>
+		</div>
+
+		<!-- Login Screen -->
+		<section id="login-view" class="login-view" hidden>
+			<div class="login-card glass-panel">
+				<div class="login-brand">
+					<img src="/icons/icon.svg" alt="Technion++ Cloud" class="login-logo" width="56" height="56" />
+					<div>
+						<h1 class="login-title"><span dir="ltr" class="ltr-inline">Technion<span class="accent-plus">++</span></span> Cloud</h1>
+						<p class="login-subtitle">סנכרון אישי של מטלות, דדליינים וציונים</p>
+					</div>
+				</div>
+
+				<form id="login-form" class="login-form" novalidate>
+					<label for="token-input" class="field-label">טוקן סנכרון אישי</label>
+					<div class="token-input-wrap">
+						<input
+							id="token-input"
+							type="password"
+							autocomplete="current-password"
+							spellcheck="false"
+							dir="ltr"
+							placeholder="tpp_••••••••••••••••••••••••"
+							required
+						/>
+						<button
+							type="button"
+							id="toggle-token-vis"
+							class="icon-btn"
+							aria-label="הצג או הסתר טוקן"
+							title="הצג/הסתר"
+						></button>
+					</div>
+					<div id="login-error" class="inline-error" role="alert" hidden></div>
+					<button type="submit" id="login-submit" class="btn btn-primary btn-full">
+						<span id="login-submit-label">התחברות וסנכרון</span>
+					</button>
+				</form>
+
+				<p class="login-hint">
+					את הטוקן מגדירים בהגדרות של תוסף <span dir="ltr" class="ltr-inline">Technion++</span> בדפדפן. הטוקן נשמר מקומית במכשיר זה בלבד.
+				</p>
+			</div>
+		</section>
+
+		<!-- Main App Shell -->
+		<div id="app-shell" class="app-shell" hidden>
+			<!-- Desktop Sidebar (Right side in RTL) -->
+			<aside class="sidebar glass-panel" aria-label="ניווט ראשי">
+				<div class="sidebar-header">
+					<div class="brand-row">
+						<img src="/icons/icon.svg" alt="" width="34" height="34" class="brand-icon" />
+						<div class="brand-text">
+							<span dir="ltr" class="ltr-inline brand-name">Technion<sup>++</sup></span>
+							<span class="brand-tag">Cloud</span>
+						</div>
+					</div>
+				</div>
+
+				<button type="button" id="desktop-cmd-btn" class="cmd-trigger" title="חיפוש מהיר ופקודות (Ctrl+K)">
+					<span class="cmd-trigger-label">חיפוש מהיר...</span>
+					<span class="kbd-group" dir="ltr">
+						<kbd class="kbd">Ctrl</kbd>
+						<kbd class="kbd">K</kbd>
+					</span>
+				</button>
+
+				<nav class="sidebar-nav">
+					<button type="button" class="nav-item active" data-nav="assignments">
+						<span class="nav-icon" data-icon="tasks"></span>
+						<span class="nav-label">מטלות</span>
+						<span class="nav-badge tnum" id="nav-badge-open" hidden>0</span>
+					</button>
+					<button type="button" class="nav-item" data-nav="grades">
+						<span class="nav-icon" data-icon="grades"></span>
+						<span class="nav-label">ציונים</span>
+					</button>
+					<button type="button" class="nav-item" data-nav="status">
+						<span class="nav-icon" data-icon="settings"></span>
+						<span class="nav-label">סטטוס והגדרות</span>
+						<span class="nav-dot" id="nav-dot-pending" hidden title="פעולות ממתינות"></span>
+					</button>
+				</nav>
+
+				<div class="sidebar-footer">
+					<div class="sync-pill" id="sidebar-sync-pill">
+						<span class="status-dot" id="sidebar-sync-dot"></span>
+						<span id="sidebar-sync-text">מתחבר...</span>
+					</div>
+					<button type="button" id="desktop-refresh-btn" class="btn btn-ghost btn-sm" title="רענן נתונים">
+						<span class="btn-icon" data-icon="refresh"></span>
+						<span>רענון</span>
+					</button>
+				</div>
+			</aside>
+
+			<!-- Content Column -->
+			<div class="main-column">
+				<!-- Mobile Sticky Header -->
+				<header class="mobile-header glass-panel">
+					<div class="mobile-brand">
+						<img src="/icons/icon.svg" alt="" width="28" height="28" class="brand-icon" />
+						<span class="mobile-title" id="mobile-view-title">מטלות</span>
+					</div>
+					<div class="mobile-header-actions">
+						<button type="button" id="mobile-cmd-btn" class="icon-btn" aria-label="חיפוש מהיר">
+							<span data-icon="search"></span>
+						</button>
+						<button type="button" id="mobile-refresh-btn" class="icon-btn" aria-label="רענן נתונים">
+							<span data-icon="refresh"></span>
+						</button>
+					</div>
+				</header>
+
+				<!-- Pull-to-refresh Indicator (Mobile) -->
+				<div id="ptr-indicator" class="ptr-indicator" aria-hidden="true">
+					<div class="ptr-spinner"></div>
+					<span id="ptr-text">משוך לרענון</span>
+				</div>
+
+				<!-- Offline / Error Banners -->
+				<div id="banner-stack" class="banner-stack">
+					<div id="offline-banner" class="status-banner banner-warn" hidden>
+						<span class="banner-icon" data-icon="offline"></span>
+						<span id="offline-banner-text">מצב לא מקוון — מוצגים נתונים שמורים</span>
+					</div>
+					<div id="error-banner" class="status-banner banner-danger" hidden>
+						<span class="banner-icon" data-icon="alert"></span>
+						<span id="error-banner-text">שגיאה בטעינת הנתונים</span>
+						<button type="button" id="error-retry-btn" class="btn btn-ghost btn-xs">נסה שוב</button>
+					</div>
+				</div>
+
+				<!-- Scrollable Main Content -->
+				<main id="main-content" class="main-content">
+					<section id="view-assignments" class="view-section" aria-label="מטלות"></section>
+					<section id="view-grades" class="view-section" aria-label="ציונים" hidden></section>
+					<section id="view-status" class="view-section" aria-label="סטטוס והגדרות" hidden></section>
+				</main>
+			</div>
+
+			<!-- Mobile Bottom Tab Bar -->
+			<nav class="bottom-tabbar glass-panel" aria-label="ניווט תחתון">
+				<button type="button" class="tabbar-item active" data-nav="assignments">
+					<span class="tabbar-icon" data-icon="tasks"></span>
+					<span class="tabbar-label">מטלות</span>
+					<span class="tabbar-badge tnum" id="tabbar-badge-open" hidden>0</span>
+				</button>
+				<button type="button" class="tabbar-item" data-nav="grades">
+					<span class="tabbar-icon" data-icon="grades"></span>
+					<span class="tabbar-label">ציונים</span>
+				</button>
+				<button type="button" class="tabbar-item" data-nav="status">
+					<span class="tabbar-icon" data-icon="settings"></span>
+					<span class="tabbar-label">סטטוס</span>
+					<span class="tabbar-dot" id="tabbar-dot-pending" hidden></span>
+				</button>
+			</nav>
+		</div>
+
+		<!-- Command Palette (Ctrl+K) -->
+		<div id="cmd-backdrop" class="cmd-backdrop" hidden>
+			<div class="cmd-dialog glass-panel" role="dialog" aria-modal="true" aria-label="חיפוש מהיר ופקודות">
+				<div class="cmd-input-row">
+					<span class="cmd-search-icon" data-icon="search"></span>
+					<input
+						id="cmd-input"
+						type="text"
+						placeholder="חפש מטלה, קורס, מערכת או פקודה..."
+						autocomplete="off"
+						spellcheck="false"
+					/>
+					<kbd class="kbd" dir="ltr">Esc</kbd>
+				</div>
+				<div id="cmd-results" class="cmd-results" role="listbox"></div>
+				<div class="cmd-footer">
+					<span><kbd class="kbd">↑</kbd> <kbd class="kbd">↓</kbd> ניווט</span>
+					<span><kbd class="kbd">Enter</kbd> בחירה</span>
+					<span><kbd class="kbd">Esc</kbd> סגירה</span>
+				</div>
+			</div>
+		</div>
+
+		<!-- Toast Container -->
+		<div id="toast-region" class="toast-region" aria-live="polite"></div>
+
+		<script type="module" src="/js/app.js"></script>
+	</body>
+</html>

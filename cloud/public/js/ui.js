@@ -1,0 +1,836 @@
+import {
+	escapeHtml,
+	formatAbsDate,
+	formatCountdown,
+	formatFullDateTime,
+	formatRelativeTime,
+	getThemePref,
+	ICONS,
+	isSafeHttpUrl,
+	SYSTEM_LABELS,
+} from "./api.js";
+import {
+	buildTrendChartSvg,
+	computeGradeStats,
+	formatPoints,
+	groupCoursesBySemester,
+	isFailedCourse,
+	isNumericCourse,
+	isPassingCreditsCourse,
+} from "./gpa.js";
+
+const DAY_MS = 86_400_000;
+const HOUR_MS = 3_600_000;
+
+export function renderSkeletonView(container) {
+	container.innerHTML = `
+		<div class="skeleton-stack">
+			<div class="skeleton-box" style="height: 92px;"></div>
+			<div class="skeleton-box" style="height: 54px;"></div>
+			<div class="skeleton-box"></div>
+			<div class="skeleton-box"></div>
+			<div class="skeleton-box"></div>
+		</div>
+	`;
+}
+
+function getBucketInfo(dueAt, now = Date.now()) {
+	if (dueAt === null || dueAt === undefined) {
+		return {key: "none", label: "ללא תאריך", urgency: ""};
+	}
+	const d = new Date(now);
+	const startOfToday = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+	const startOfTomorrow = startOfToday + DAY_MS;
+	const startOfDayAfter = startOfToday + 2 * DAY_MS;
+	const endOfWeek = startOfToday + 7 * DAY_MS;
+
+	const diff = dueAt - now;
+	const urgency = diff < 24 * HOUR_MS ? "danger" : diff < 72 * HOUR_MS ? "warn" : "";
+
+	if (dueAt < now) {
+		return {key: "overdue", label: "באיחור", urgency: "danger"};
+	}
+	if (dueAt < startOfTomorrow) {
+		return {key: "today", label: "היום", urgency};
+	}
+	if (dueAt < startOfDayAfter) {
+		return {key: "tomorrow", label: "מחר", urgency};
+	}
+	if (dueAt < endOfWeek) {
+		return {key: "week", label: "השבוע", urgency};
+	}
+	return {key: "later", label: "בהמשך", urgency};
+}
+
+function getCourseDisplay(assignment, coursesMap) {
+	if (assignment.course) return assignment.course;
+	if (assignment.courseNum && coursesMap.has(assignment.courseNum)) {
+		return coursesMap.get(assignment.courseNum);
+	}
+	if (assignment.courseNum) return assignment.courseNum;
+	return "";
+}
+
+export function renderAssignmentsShell(container) {
+	container.innerHTML = `
+		<div class="view-header">
+			<div>
+				<h1 class="view-title">מטלות ודדליינים</h1>
+				<p class="view-subtitle">מעקב מרוכז מכל המערכות בטכניון</p>
+			</div>
+		</div>
+		<div id="assignments-hero-region"></div>
+		<div class="card-slick toolbar-card">
+			<div class="toolbar-row">
+				<div id="assignments-tabs-region" class="segmented" role="tablist"></div>
+				<div class="search-box">
+					<span class="search-icon">${ICONS.search}</span>
+					<input id="assignments-search" type="text" placeholder="חיפוש לפי שם מטלה או קורס..." autocomplete="off" spellcheck="false" />
+					<span class="search-kbd-hint"><kbd class="kbd">/</kbd></span>
+					<button type="button" id="assignments-search-clear" class="icon-btn search-clear-btn" aria-label="נקה חיפוש" hidden>${ICONS.close}</button>
+				</div>
+				<select id="assignments-course-filter" class="course-select" aria-label="סינון לפי קורס">
+					<option value="">כל הקורסים</option>
+				</select>
+			</div>
+			<div id="assignments-sys-chips" class="chips-row"></div>
+		</div>
+		<div id="assignments-timeline-region"></div>
+	`;
+}
+
+export function renderAssignmentsContent(state) {
+	const heroRegion = document.getElementById("assignments-hero-region");
+	const tabsRegion = document.getElementById("assignments-tabs-region");
+	const chipsRegion = document.getElementById("assignments-sys-chips");
+	const courseSelect = document.getElementById("assignments-course-filter");
+	const timelineRegion = document.getElementById("assignments-timeline-region");
+	const searchInput = document.getElementById("assignments-search");
+	const clearBtn = document.getElementById("assignments-search-clear");
+	if (!heroRegion || !timelineRegion) return;
+
+	if (!state.data && state.loading) {
+		renderSkeletonView(timelineRegion);
+		return;
+	}
+
+	const now = Date.now();
+	const assignments = state.data?.assignments ?? [];
+	const coursesList = state.data?.courses ?? [];
+	const coursesMap = new Map(coursesList.map((c) => [c.num, c.name]));
+
+	const openItems = assignments.filter((a) => !a.done);
+	const pinnedOpenItems = openItems.filter((a) => a.pinned);
+	const doneItems = assignments.filter((a) => a.done);
+
+	const due24h = openItems.filter((a) => a.dueAt !== null && a.dueAt >= now && a.dueAt - now <= 24 * HOUR_MS).length;
+	const dueWeek = openItems.filter((a) => a.dueAt !== null && a.dueAt >= now && a.dueAt - now <= 7 * DAY_MS).length;
+	const overdue = openItems.filter((a) => a.dueAt !== null && a.dueAt < now).length;
+
+	const upcoming = openItems
+		.filter((a) => a.dueAt !== null && a.dueAt >= now)
+		.sort((a, b) => a.dueAt - b.dueAt)[0];
+
+	state.nextDeadlineDueAt = upcoming?.dueAt ?? null;
+
+	heroRegion.innerHTML = `
+		<div class="hero-grid">
+			<div class="card-slick stat-card">
+				<span class="stat-label">מטלות פתוחות</span>
+				<span class="stat-value accent tnum">${openItems.length}</span>
+				<span class="stat-sub">${pinnedOpenItems.length} נעוצות</span>
+			</div>
+			<div class="card-slick stat-card">
+				<span class="stat-label">ב־24 השעות הקרובות</span>
+				<span class="stat-value ${due24h > 0 ? "warn" : ""} tnum">${due24h}</span>
+				<span class="stat-sub">דדליין קרוב</span>
+			</div>
+			<div class="card-slick stat-card">
+				<span class="stat-label">השבוע הקרוב</span>
+				<span class="stat-value tnum">${dueWeek}</span>
+				<span class="stat-sub">ב־7 הימים הקרובים</span>
+			</div>
+			<div class="card-slick stat-card">
+				<span class="stat-label">באיחור</span>
+				<span class="stat-value ${overdue > 0 ? "danger" : ""} tnum">${overdue}</span>
+				<span class="stat-sub">${overdue > 0 ? "דורשות טיפול" : "הכול בשליטה"}</span>
+			</div>
+			<div class="card-slick next-deadline-card">
+				<div class="next-deadline-top">
+					<span class="next-deadline-label">הדדליין הקרוב ביותר</span>
+					${
+						upcoming
+							? `<span id="next-deadline-countdown" class="countdown-pill tnum">${escapeHtml(formatCountdown(upcoming.dueAt, now))}</span>`
+							: `<span class="countdown-pill tnum">—</span>`
+					}
+				</div>
+				<div class="next-deadline-title">${upcoming ? escapeHtml(upcoming.title) : "אין מטלות קרובות פתוחות"}</div>
+				<div class="next-deadline-meta">
+					${
+						upcoming
+							? `${escapeHtml(getCourseDisplay(upcoming, coursesMap) || SYSTEM_LABELS[upcoming.sys] || upcoming.sys)} • <bdi class="nowrap">${escapeHtml(formatAbsDate(upcoming.dueAt))}</bdi>`
+							: "אפשר לנשום לרווחה"
+					}
+				</div>
+			</div>
+		</div>
+	`;
+
+	// Tabs
+	const tabs = [
+		{id: "open", label: "פתוחות", count: openItems.length},
+		{id: "pinned", label: "נעוצות", count: pinnedOpenItems.length},
+		{id: "done", label: "הושלמו", count: doneItems.length},
+	];
+	tabsRegion.innerHTML = tabs
+		.map(
+			(t) => `
+			<button type="button" class="seg-btn ${state.assignTab === t.id ? "active" : ""}" data-assign-tab="${t.id}" role="tab" aria-selected="${state.assignTab === t.id}">
+				<span>${t.label}</span>
+				<span class="seg-count tnum">${t.count}</span>
+			</button>
+		`
+		)
+		.join("");
+
+	// System filter chips
+	const sysOptions = [
+		{id: "all", label: "הכל"},
+		{id: "moodle", label: SYSTEM_LABELS.moodle},
+		{id: "cs", label: SYSTEM_LABELS.cs},
+		{id: "webwork", label: SYSTEM_LABELS.webwork},
+		{id: "ua", label: SYSTEM_LABELS.ua},
+	];
+	chipsRegion.innerHTML = sysOptions
+		.map(
+			(s) => `
+			<button type="button" class="filter-chip ${state.sysFilter === s.id ? "active" : ""}" data-sys-filter="${s.id}" aria-pressed="${state.sysFilter === s.id}">
+				${s.id !== "all" ? `<span class="sys-dot ${s.id}"></span>` : ""}
+				<span>${s.label}</span>
+			</button>
+		`
+		)
+		.join("");
+
+	// Populate course dropdown preserving selection
+	const courseNames = new Set();
+	for (const c of coursesList) {
+		if (c.name) courseNames.add(c.name);
+	}
+	for (const a of assignments) {
+		const name = getCourseDisplay(a, coursesMap);
+		if (name) courseNames.add(name);
+	}
+	const sortedCourses = Array.from(courseNames).sort((a, b) => a.localeCompare(b, "he"));
+	const prevCourse = state.courseFilter;
+	courseSelect.innerHTML =
+		`<option value="">כל הקורסים (${sortedCourses.length})</option>` +
+		sortedCourses.map((name) => `<option value="${escapeHtml(name)}">${escapeHtml(name)}</option>`).join("");
+	if (prevCourse && courseNames.has(prevCourse)) {
+		courseSelect.value = prevCourse;
+	} else {
+		state.courseFilter = "";
+		courseSelect.value = "";
+	}
+
+	if (searchInput && searchInput.value !== state.searchQuery) {
+		searchInput.value = state.searchQuery;
+	}
+	if (clearBtn) {
+		clearBtn.hidden = state.searchQuery.length === 0;
+	}
+
+	// Filter assignments
+	let filtered =
+		state.assignTab === "open"
+			? openItems
+			: state.assignTab === "pinned"
+				? pinnedOpenItems
+				: doneItems;
+
+	if (state.sysFilter !== "all") {
+		filtered = filtered.filter((a) => a.sys === state.sysFilter);
+	}
+	if (state.courseFilter) {
+		filtered = filtered.filter((a) => getCourseDisplay(a, coursesMap) === state.courseFilter);
+	}
+	if (state.searchQuery.trim()) {
+		const q = state.searchQuery.trim().toLowerCase();
+		filtered = filtered.filter((a) => {
+			const cName = getCourseDisplay(a, coursesMap).toLowerCase();
+			return (
+				a.title.toLowerCase().includes(q) ||
+				(a.description || "").toLowerCase().includes(q) ||
+				cName.includes(q) ||
+				(a.courseNum || "").toLowerCase().includes(q) ||
+				(SYSTEM_LABELS[a.sys] || "").toLowerCase().includes(q)
+			);
+		});
+	}
+
+	if (filtered.length === 0) {
+		const hasFilters = state.sysFilter !== "all" || state.courseFilter !== "" || state.searchQuery.trim() !== "";
+		const emptyMsg = hasFilters
+			? "לא נמצאו מטלות התואמות לסינון הנוכחי."
+			: state.assignTab === "pinned"
+				? "אין מטלות נעוצות כרגע. סמנו בסיכה מטלות חשובות כדי שיבלטו כאן."
+				: state.assignTab === "done"
+					? "עדיין לא סומנו מטלות כהושלמו."
+					: "אין מטלות פתוחות כרגע — זמן טוב להפסקה קצרה.";
+		timelineRegion.innerHTML = `
+			<div class="card-slick empty-state">
+				<div class="empty-icon">${ICONS.tasks}</div>
+				<h3 class="empty-title">הרשימה ריקה</h3>
+				<p class="empty-text">${escapeHtml(emptyMsg)}</p>
+				${hasFilters ? `<button type="button" id="reset-filters-btn" class="btn btn-sm">איפוס מסננים</button>` : ""}
+			</div>
+		`;
+		return;
+	}
+
+	if (state.assignTab === "done") {
+		const sortedDone = [...filtered].sort((a, b) => (b.dueAt ?? 0) - (a.dueAt ?? 0) || b.updatedAt - a.updatedAt);
+		timelineRegion.innerHTML = `
+			<div class="bucket-group">
+				<div class="bucket-header">
+					<h2 class="bucket-title">הושלמו</h2>
+					<span class="bucket-count tnum">${sortedDone.length}</span>
+				</div>
+				<div class="bucket-list">
+					${sortedDone.map((a) => renderAssignmentCard(a, coursesMap, now, state, false)).join("")}
+				</div>
+			</div>
+		`;
+		return;
+	}
+
+	// Group into day buckets
+	const bucketOrder = ["overdue", "today", "tomorrow", "week", "later", "none"];
+	const buckets = new Map();
+	for (const item of filtered) {
+		const info = getBucketInfo(item.dueAt, now);
+		let list = buckets.get(info.key);
+		if (!list) {
+			list = {key: info.key, label: info.label, items: []};
+			buckets.set(info.key, list);
+		}
+		list.items.push(item);
+	}
+
+	const html = bucketOrder
+		.filter((k) => buckets.has(k))
+		.map((k) => {
+			const b = buckets.get(k);
+			b.items.sort((a, bItem) => {
+				if (a.pinned !== bItem.pinned) return a.pinned ? -1 : 1;
+				if (a.dueAt === null && bItem.dueAt === null) return a.title.localeCompare(bItem.title, "he");
+				if (a.dueAt === null) return 1;
+				if (bItem.dueAt === null) return -1;
+				return a.dueAt - bItem.dueAt || a.title.localeCompare(bItem.title, "he");
+			});
+			const titleTone = k === "overdue" ? "overdue" : k === "today" ? "today" : "";
+			return `
+				<section class="bucket-group">
+					<div class="bucket-header">
+						<h2 class="bucket-title ${titleTone}">${b.label}</h2>
+						<span class="bucket-count tnum">${b.items.length}</span>
+					</div>
+					<div class="bucket-list">
+						${b.items.map((a) => renderAssignmentCard(a, coursesMap, now, state, true)).join("")}
+					</div>
+				</section>
+			`;
+		})
+		.join("");
+
+	timelineRegion.innerHTML = html;
+}
+
+function renderAssignmentCard(item, coursesMap, now, state, showUrgency) {
+	const bucket = getBucketInfo(item.dueAt, now);
+	const urgencyClass = showUrgency && bucket.urgency ? `urgency-${bucket.urgency}` : "";
+	const relDue = item.dueAt !== null ? formatRelativeTime(item.dueAt, now) : "ללא תאריך הגשה";
+	const absDue = item.dueAt !== null ? formatAbsDate(item.dueAt) : "";
+	const courseDisplay = getCourseDisplay(item, coursesMap);
+	const hasDesc = Boolean(item.description && item.description.trim().length > 0);
+	const expanded = state.expandedUids.has(item.uid);
+	const safeUrl = isSafeHttpUrl(item.url) ? item.url : null;
+	const highlighted = state.highlightUid === item.uid;
+	const swipeLabel = item.done ? "החזר לפתוחות" : "סמן כהושלמה";
+
+	return `
+		<div class="assignment-swipe-wrap">
+			<div class="assignment-swipe-bg ${item.done ? "undo-mode" : ""}" aria-hidden="true">
+				<span>${ICONS.check} ${swipeLabel}</span>
+				<span>${swipeLabel} ${ICONS.check}</span>
+			</div>
+			<article class="card-slick assignment-card ${urgencyClass} ${item.done ? "is-done" : ""} ${highlighted ? "is-highlight" : ""}" data-uid="${escapeHtml(item.uid)}" data-done="${item.done ? "1" : "0"}">
+				<div class="assignment-grid">
+					<button
+						type="button"
+						class="done-toggle ${item.done ? "checked" : ""}"
+						data-action="toggle-done"
+						data-uid="${escapeHtml(item.uid)}"
+						aria-label="${item.done ? "סמן כפתוחה" : "סמן כהושלמה"}"
+						title="${item.done ? "החזר לפתוחות" : "סמן כהושלמה"}"
+					>${ICONS.check}</button>
+
+					<div class="assignment-top-line" ${hasDesc ? `data-action="toggle-expand" data-uid="${escapeHtml(item.uid)}" style="cursor:pointer;"` : ""}>
+						<h3 class="assignment-title">${escapeHtml(item.title)}</h3>
+						${item.pinned ? `<span class="pin-pill">נעוץ</span>` : ""}
+					</div>
+
+					<div class="assignment-meta-row" ${hasDesc ? `data-action="toggle-expand" data-uid="${escapeHtml(item.uid)}" style="cursor:pointer;"` : ""}>
+						<span class="sys-badge ${escapeHtml(item.sys)}">
+							<span class="sys-dot ${escapeHtml(item.sys)}"></span>
+							${escapeHtml(SYSTEM_LABELS[item.sys] || item.sys)}
+						</span>
+						${courseDisplay ? `<span class="course-chip" title="${escapeHtml(courseDisplay)}">${escapeHtml(courseDisplay)}</span>` : ""}
+					</div>
+
+					<div class="assignment-due-cell" ${hasDesc ? `data-action="toggle-expand" data-uid="${escapeHtml(item.uid)}" style="cursor:pointer;"` : ""}>
+						<span class="due-text">
+							<span class="due-rel ${showUrgency ? bucket.urgency : ""} tnum">${escapeHtml(relDue)}</span>
+							${absDue ? `<bdi class="due-abs tnum nowrap">(${escapeHtml(absDue)})</bdi>` : ""}
+						</span>
+					</div>
+
+					<div class="assignment-actions">
+						<button
+							type="button"
+							class="icon-btn ${item.pinned ? "action-btn-pinned" : ""}"
+							data-action="toggle-pin"
+							data-uid="${escapeHtml(item.uid)}"
+							aria-label="${item.pinned ? "בטל נעיצה" : "נעץ מטלה"}"
+							title="${item.pinned ? "בטל נעיצה" : "נעץ מטלה"}"
+						>${ICONS.pin}</button>
+						${
+							safeUrl
+								? `<a class="icon-btn" href="${escapeHtml(safeUrl)}" target="_blank" rel="noopener noreferrer" aria-label="פתח קישור במערכת" title="פתח במערכת">${ICONS.external}</a>`
+								: ""
+						}
+						${
+							hasDesc
+								? `<button type="button" class="icon-btn" data-action="toggle-expand" data-uid="${escapeHtml(item.uid)}" aria-expanded="${expanded}" aria-label="הצג פרטים" title="הצג/הסתר תיאור" style="transform: ${expanded ? "rotate(180deg)" : "none"}">${ICONS.chevronDown}</button>`
+								: ""
+						}
+					</div>
+				</div>
+				${hasDesc && expanded ? `<div class="assignment-desc">${escapeHtml(item.description)}</div>` : ""}
+			</article>
+		</div>
+	`;
+}
+
+export function renderGradesView(container, state) {
+	if (!state.data && state.loading) {
+		renderSkeletonView(container);
+		return;
+	}
+
+	const allGrades = state.data?.grades ?? [];
+	if (allGrades.length === 0) {
+		container.innerHTML = `
+			<div class="view-header">
+				<div>
+					<h1 class="view-title">ציונים וממוצע</h1>
+					<p class="view-subtitle">חישוב ממוצע אקדמי זהה למחשבון <span dir="ltr" class="ltr-inline">Technion++</span></p>
+				</div>
+			</div>
+			<div class="card-slick empty-state">
+				<div class="empty-icon">${ICONS.grades}</div>
+				<h3 class="empty-title">אין עדיין ציונים מסונכרנים</h3>
+				<p class="empty-text">ייבאו או הוסיפו קורסים במחשבון הציונים של <span dir="ltr" class="ltr-inline">Technion++</span> ובצעו סנכרון כדי לצפות בהם כאן.</p>
+			</div>
+		`;
+		return;
+	}
+
+	const activeCourses = allGrades.filter((c) => !c.perm_ignored);
+	const ignoredCourses = allGrades.filter((c) => c.perm_ignored);
+
+	const isCourseSelected = (c) =>
+		state.selectedCourseOverrides.has(c.id) ? state.selectedCourseOverrides.get(c.id) : Boolean(c.selected);
+
+	const selectedCourses = activeCourses.filter(isCourseSelected);
+	const displayedCourses = state.gradesScope === "selected" ? selectedCourses : activeCourses;
+	const heroStats = computeGradeStats(displayedCourses);
+	const selectedStats = computeGradeStats(selectedCourses);
+	const {newestFirst} = groupCoursesBySemester(displayedCourses);
+	const trendSvg = buildTrendChartSvg(groupCoursesBySemester(activeCourses).oldestFirst);
+
+	container.innerHTML = `
+		<div class="view-header">
+			<div>
+				<h1 class="view-title">ציונים וממוצע</h1>
+				<p class="view-subtitle">חישוב ממוצע אקדמי בהתאמה למחשבון <span dir="ltr" class="ltr-inline">Technion++</span></p>
+			</div>
+		</div>
+
+		<section class="card-slick grades-hero">
+			<div class="gpa-kpi-block">
+				<div class="gpa-big-row">
+					<span class="gpa-number tnum">${escapeHtml(heroStats.avgFormatted)}</span>
+					<span class="gpa-label">${state.gradesScope === "selected" ? "ממוצע מסומנים" : "ממוצע אקדמי משוקלל"}</span>
+				</div>
+				<div class="gpa-sub-metrics">
+					<div class="mini-metric">
+						<span class="mini-metric-val tnum">${escapeHtml(formatPoints(heroStats.pointsPassed))}</span>
+						<span class="mini-metric-lbl">נק"ז עוברות</span>
+					</div>
+					<div class="mini-metric">
+						<span class="mini-metric-val tnum">${heroStats.count}</span>
+						<span class="mini-metric-lbl">קורסים</span>
+					</div>
+					<div class="mini-metric">
+						<span class="mini-metric-val tnum">${escapeHtml(heroStats.successRate)}%</span>
+						<span class="mini-metric-lbl">שיעור הצלחה</span>
+					</div>
+					${
+						state.gradesScope === "all" && selectedCourses.length > 0
+							? `<div class="mini-metric">
+									<span class="mini-metric-val tnum">${escapeHtml(selectedStats.avgFormatted)}</span>
+									<span class="mini-metric-lbl">מסומנים (${selectedStats.count})</span>
+								</div>`
+							: ""
+					}
+				</div>
+			</div>
+			<div class="trend-chart-wrap">
+				<div class="trend-chart-title">מגמת ממוצע סמסטריאלי</div>
+				${trendSvg}
+			</div>
+		</section>
+
+		<div class="grades-controls">
+			<div class="segmented" role="tablist">
+				<button type="button" class="seg-btn ${state.gradesScope === "all" ? "active" : ""}" data-grades-scope="all">
+					<span>כל הקורסים</span>
+					<span class="seg-count tnum">${activeCourses.length}</span>
+				</button>
+				<button type="button" class="seg-btn ${state.gradesScope === "selected" ? "active" : ""}" data-grades-scope="selected">
+					<span>מסומנים</span>
+					<span class="seg-count tnum">${selectedCourses.length}</span>
+				</button>
+			</div>
+			${
+				state.selectedCourseOverrides.size > 0
+					? `<button type="button" id="reset-grade-selection" class="btn btn-sm btn-ghost">איפוס סימונים לסנכרון</button>`
+					: ""
+			}
+		</div>
+
+		${
+			newestFirst.length === 0
+				? `<div class="card-slick empty-state">
+						<h3 class="empty-title">אין קורסים מסומנים</h3>
+						<p class="empty-text">סמנו קורסים או עברו לתצוגת "כל הקורסים".</p>
+					</div>`
+				: newestFirst
+						.map(
+							(sem) => `
+					<section class="card-slick semester-card">
+						<header class="semester-header">
+							<h2 class="semester-title">${escapeHtml(sem.semester)} <span class="tnum">${escapeHtml(sem.year)}</span></h2>
+							<div class="semester-stats">
+								<span class="semester-avg-pill tnum">ממוצע ${escapeHtml(sem.stats.avgFormatted)}</span>
+								<span class="tnum">${escapeHtml(formatPoints(sem.stats.pointsPassed))} נק"ז עוברות</span>
+								<span class="tnum">${sem.courses.length} קורסים</span>
+							</div>
+						</header>
+						<div class="course-rows">
+							${sem.courses.map((c) => renderCourseRow(c, isCourseSelected(c), false)).join("")}
+						</div>
+					</section>
+				`
+						)
+						.join("")
+		}
+
+		${
+			ignoredCourses.length > 0
+				? `<details class="card-slick ignored-details">
+						<summary class="ignored-summary">
+							<span>קורסים שלא נכללים בממוצע (התעלמות קבועה)</span>
+							<span class="bucket-count tnum">${ignoredCourses.length}</span>
+						</summary>
+						<div class="course-rows">
+							${ignoredCourses.map((c) => renderCourseRow(c, false, true)).join("")}
+						</div>
+					</details>`
+				: ""
+		}
+	`;
+}
+
+function renderCourseRow(course, checked, isIgnored) {
+	const numeric = isNumericCourse(course);
+	const failed = isFailedCourse(course);
+	const passingBinary = !numeric && isPassingCreditsCourse(course);
+	const gradeDisplay = numeric ? String(course.grade) : String(course.grade || "עובר");
+
+	let badgeClass = "";
+	if (failed) badgeClass = "fail";
+	else if (numeric && Number(course.grade) >= 85) badgeClass = "high";
+	else if (!numeric) badgeClass = passingBinary ? "binary-pass" : "binary-neutral";
+
+	return `
+		<div class="course-row ${failed ? "is-failed" : ""} ${isIgnored ? "is-ignored" : ""}">
+			${
+				isIgnored
+					? `<span class="course-check" aria-hidden="true"></span>`
+					: `<input type="checkbox" class="course-check" data-grade-select="${escapeHtml(course.id)}" ${checked ? "checked" : ""} aria-label="סמן קורס ${escapeHtml(course.name)}" />`
+			}
+			<div class="course-name-col">
+				<div class="course-title">${escapeHtml(course.name)}</div>
+				<div class="course-num-sub tnum">${escapeHtml(course.num)}${isIgnored ? ` • ${escapeHtml(course.semester)} ${escapeHtml(course.year)}` : ""}</div>
+			</div>
+			<div class="course-metrics">
+				<div class="course-points tnum">${escapeHtml(formatPoints(course.points))} נק"ז</div>
+				<div class="grade-badge ${badgeClass} tnum">${escapeHtml(gradeDisplay)}</div>
+			</div>
+		</div>
+	`;
+}
+
+export function renderStatusView(container, state) {
+	const data = state.data;
+	const lastSync = data?.lastSync ?? null;
+	const sources = lastSync?.sources ?? {};
+	const themePref = getThemePref();
+	const isStandalone =
+		window.matchMedia?.("(display-mode: standalone)").matches || navigator.standalone === true;
+	const isIos = /iPad|iPhone|iPod/.test(navigator.userAgent) && !window.MSStream;
+	const canPromptInstall = Boolean(state.deferredInstallPrompt) && !isStandalone;
+
+	const sysList = ["moodle", "cs", "webwork", "ua"];
+	const browserLabel =
+		lastSync?.client?.browser === "firefox"
+			? "Firefox"
+			: lastSync?.client?.browser === "chrome"
+				? "Chrome / Chromium"
+				: lastSync?.client?.browser || "—";
+
+	container.innerHTML = `
+		<div class="view-header">
+			<div>
+				<h1 class="view-title">סטטוס והגדרות</h1>
+				<p class="view-subtitle">מצב הסנכרון מול התוסף, מערכות המקור והעדפות אפליקציה</p>
+			</div>
+		</div>
+
+		<div class="status-grid">
+			<section class="card-slick panel-card">
+				<h2 class="panel-title">מצב סנכרון</h2>
+				<div class="kv-list">
+					<div class="kv-row">
+						<span class="kv-key">סנכרון אחרון</span>
+						<span class="kv-val tnum">${lastSync ? `${escapeHtml(formatRelativeTime(lastSync.at))} <span dir="ltr" class="nowrap">(<bdi>${escapeHtml(formatFullDateTime(lastSync.at))}</bdi>)</span>` : "טרם בוצע סנכרון"}</span>
+					</div>
+					<div class="kv-row">
+						<span class="kv-key">גרסת תוסף</span>
+						<span class="kv-val tnum">${lastSync?.client?.version ? `<span dir="ltr" class="nowrap">v${escapeHtml(lastSync.client.version)} (${escapeHtml(browserLabel)})</span>` : "—"}</span>
+					</div>
+					<div class="kv-row">
+						<span class="kv-key">פעולות ממתינות מהנייד</span>
+						<span class="kv-val tnum">${data?.pendingActionCount ?? 0}</span>
+					</div>
+					<div class="kv-row">
+						<span class="kv-key">נתונים בענן</span>
+						<span class="kv-val tnum">${data ? `${data.assignments.length} מטלות • ${data.grades.length} ציונים` : "—"}</span>
+					</div>
+				</div>
+				<div style="margin-top: 14px; display: flex; justify-content: flex-end;">
+					<button type="button" id="status-refresh-btn" class="btn btn-sm">
+						${ICONS.refresh}
+						<span>רענן עכשיו</span>
+					</button>
+				</div>
+			</section>
+
+			<section class="card-slick panel-card">
+				<h2 class="panel-title">העדפות וחשבון</h2>
+				<div class="settings-row">
+					<div>
+						<div>ערכת נושא</div>
+						<div class="settings-desc">בחירת תצוגה כהה, בהירה או אוטומטית</div>
+					</div>
+					<div class="segmented">
+						<button type="button" class="seg-btn ${themePref === "system" ? "active" : ""}" data-theme-pref="system" aria-pressed="${themePref === "system"}">מערכת</button>
+						<button type="button" class="seg-btn ${themePref === "dark" ? "active" : ""}" data-theme-pref="dark" aria-pressed="${themePref === "dark"}">כהה</button>
+						<button type="button" class="seg-btn ${themePref === "light" ? "active" : ""}" data-theme-pref="light" aria-pressed="${themePref === "light"}">בהיר</button>
+					</div>
+				</div>
+
+				<div class="settings-row">
+					<div>
+						<div>התקנת אפליקציה (PWA)</div>
+						<div class="settings-desc">${isStandalone ? "האפליקציה מותקנת ופועלת במצב עצמאי" : "גישה מהירה ממסך הבית ועבודה במצב לא מקוון"}</div>
+					</div>
+					${
+						isStandalone
+							? `<span class="pin-pill">מותקנת</span>`
+							: canPromptInstall
+								? `<button type="button" id="install-pwa-btn" class="btn btn-primary btn-sm">${ICONS.install}<span>התקן אפליקציה</span></button>`
+								: ""
+					}
+				</div>
+				${
+					!isStandalone && !canPromptInstall && isIos
+						? `<div class="ios-install-box">להתקנה ב־iPhone או iPad: לחצו על כפתור השיתוף <strong>(Share)</strong> בדפדפן Safari ובחרו <strong>"הוסף למסך הבית" (Add to Home Screen)</strong>.</div>`
+						: !isStandalone && !canPromptInstall
+							? `<div class="settings-desc" style="margin-top:6px;">ניתן להתקין דרך תפריט הדפדפן ("התקן אפליקציה" / "הוסף למסך הבית").</div>`
+							: ""
+				}
+
+				<div class="settings-row" style="margin-top: 4px;">
+					<div>
+						<div>התנתקות ממכשיר זה</div>
+						<div class="settings-desc">מוחק את הטוקן השמור מהדפדפן</div>
+					</div>
+					<button type="button" id="logout-btn" class="btn btn-danger btn-sm">
+						${ICONS.logout}
+						<span>התנתק</span>
+					</button>
+				</div>
+			</section>
+		</div>
+
+		${renderPushCard(state, isIos, isStandalone)}
+
+		<section class="card-slick panel-card">
+			<h2 class="panel-title">מקורות נתונים בסנכרון האחרון</h2>
+			<div class="sources-grid">
+				${sysList
+					.map((sys) => {
+						const src = sources[sys];
+						let dotClass = "";
+						let statusText = "לא סונכרן";
+						if (src) {
+							if (src.ok) {
+								dotClass = "ok";
+								statusText = "תקין";
+							} else if (src.error === "disabled") {
+								dotClass = "warn";
+								statusText = "כבוי";
+							} else {
+								dotClass = "error";
+								statusText = "שגיאה";
+							}
+						}
+						return `
+							<div class="card-slick source-card">
+								<div class="source-top">
+									<span class="sys-badge ${sys}">
+										<span class="sys-dot ${sys}"></span>
+										${SYSTEM_LABELS[sys]}
+									</span>
+									<span class="source-status-pill">
+										<span class="status-dot ${dotClass}"></span>
+										${statusText}
+									</span>
+								</div>
+								<div class="source-count tnum">${src ? src.count : "—"} <span style="font-size:12px;font-weight:400;color:var(--text-tertiary);">פריטים</span></div>
+								${src?.error && src.error !== "disabled" ? `<div class="source-err">${escapeHtml(src.error)}</div>` : ""}
+							</div>
+						`;
+					})
+					.join("")}
+			</div>
+		</section>
+	`;
+}
+
+function renderPushCard(state, isIos, isStandalone) {
+	const pushSupported =
+		typeof navigator !== "undefined" &&
+		"serviceWorker" in navigator &&
+		"PushManager" in window &&
+		"Notification" in window;
+	const permission = typeof Notification !== "undefined" ? Notification.permission : "default";
+	const pushStatus = state.pushStatus;
+	const prefs = pushStatus?.prefs ?? {notifyNew: true, notify24h: true, notify3h: true, notify1h: false};
+	const subCount = pushStatus?.subscriptionCount ?? 0;
+	const configured = pushStatus ? Boolean(pushStatus.configured) : true;
+	const prefsDisabled = !pushStatus || !configured;
+
+	let controlsHtml = "";
+	if (isIos && !isStandalone) {
+		controlsHtml = `<div class="ios-install-box">ב־iOS יש להוסיף תחילה את האפליקציה למסך הבית (<strong>Share ← הוסף למסך הבית</strong>) כדי להפעיל התראות Push.</div>`;
+	} else if (!pushSupported) {
+		controlsHtml = `<div class="settings-desc">הדפדפן או המכשיר הנוכחי אינם תומכים בהתראות Push.</div>`;
+	} else if (pushStatus && !configured) {
+		controlsHtml = `<div class="inline-error">שירות ההתראות עדיין לא הוגדר בשרת (חסרים מפתחות VAPID).</div>`;
+	} else {
+		const canTest = state.pushDeviceSubscribed || subCount > 0;
+		controlsHtml = `
+			${
+				permission === "denied"
+					? `<div class="inline-error" style="margin-bottom: 10px;">הרשאת ההתראות נחסמה בדפדפן. יש לאפשר התראות בהגדרות האתר ולרענן.</div>`
+					: ""
+			}
+			<div class="push-actions-row">
+				${
+					state.pushDeviceSubscribed
+						? `<button type="button" id="push-disable-btn" class="btn btn-sm" ${state.pushBusy ? "disabled" : ""}>כבה התראות במכשיר זה</button>`
+						: `<button type="button" id="push-enable-btn" class="btn btn-primary btn-sm" ${state.pushBusy || permission === "denied" ? "disabled" : ""}>${ICONS.bell}<span>הפעל התראות במכשיר זה</span></button>`
+				}
+				<button type="button" id="push-test-btn" class="btn btn-sm" ${state.pushBusy || !canTest ? "disabled" : ""}>שלח התראת בדיקה</button>
+			</div>
+			${
+				state.pushFeedback
+					? `<div class="push-feedback ${state.pushFeedback.ok ? "ok" : "err"}" role="status">${escapeHtml(state.pushFeedback.text)}</div>`
+					: ""
+			}
+		`;
+	}
+
+	const prefRows = [
+		{key: "notifyNew", title: "מטלות חדשות", desc: "התראה כשהתוסף מזהה מטלה חדשה"},
+		{key: "notify24h", title: "24 שעות לפני ההגשה", desc: "תזכורת יום לפני מועד ההגשה"},
+		{key: "notify3h", title: "3 שעות לפני ההגשה", desc: "תזכורת לקראת מועד ההגשה"},
+		{key: "notify1h", title: "שעה לפני ההגשה", desc: "התראה דחופה כשנותרה שעה בלבד"},
+	];
+
+	return `
+		<section class="card-slick panel-card" style="margin-bottom: 16px;">
+			<div class="push-header-row">
+				<div>
+					<h2 class="panel-title" style="margin-bottom: 2px;">התראות (Push Notifications)</h2>
+					<div class="settings-desc">קבלת התראות למכשיר גם כשהאפליקציה סגורה</div>
+				</div>
+				<div class="push-meta-pills">
+					<span class="source-status-pill">
+						<span class="status-dot ${state.pushDeviceSubscribed ? "ok" : ""}"></span>
+						${state.pushDeviceSubscribed ? "פעיל במכשיר זה" : "כבוי במכשיר זה"}
+					</span>
+					<span class="bucket-count tnum">מכשירים מחוברים: ${subCount}</span>
+				</div>
+			</div>
+
+			${controlsHtml}
+
+			<div class="push-prefs-grid ${prefsDisabled ? "is-disabled" : ""}">
+				${prefRows
+					.map(
+						(r) => `
+					<label class="push-pref-row">
+						<div>
+							<div class="push-pref-title">${r.title}</div>
+							<div class="settings-desc">${r.desc}</div>
+						</div>
+						<input
+							type="checkbox"
+							class="switch-input"
+							data-push-pref="${r.key}"
+							${prefs[r.key] ? "checked" : ""}
+							${prefsDisabled ? "disabled" : ""}
+						/>
+					</label>
+				`
+					)
+					.join("")}
+			</div>
+		</section>
+	`;
+}
