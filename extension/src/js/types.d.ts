@@ -89,6 +89,7 @@ type StorageData = {
 	grades_sync_last: GradesSyncStatus | null;
 	grades_points_cache: {[key: string]: number};
 	grades_catalog_cache: {[key: string]: GradesCatalogCacheEntry};
+	sap_course_names_cache: {[key: string]: {name: string | null; at: number}};
 	webwork_keepalive: boolean;
 	sap_hist: boolean;
 	dl_current: number;
@@ -236,6 +237,7 @@ type WebWorkAssignment = {
 type WebWorkCourse = {
 	name: string;
 	lti: string;
+	num?: string;
 };
 
 type RecordingCourse = {

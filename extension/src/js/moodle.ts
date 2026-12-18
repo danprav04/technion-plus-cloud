@@ -181,6 +181,65 @@
 			return main;
 		}
 
+		function isNumericOnlyCourseName(rawName: string): boolean {
+			const trimmed = rawName.trim();
+			if (!trimmed) return true;
+			const numMatch = /(?:^|[\s\-–.,(/])(?:SM)?\d{5,8}(?=$|[\s\-–.,)/])/i.exec(trimmed);
+			if (!numMatch) return false;
+			const remainder = trimmed
+				.replace(/(?:^|[\s\-–.,(/])(?:חורף|אביב|קיץ)(?=$|[\s\-–.,)/])/g, " ")
+				.replace(/(?:^|[\s\-–.,(/])(?:SM)?\d{5,8}(?=$|[\s\-–.,)/])/gi, " ")
+				.replace(/(?:^|[\s\-–.,(/])(?:20\d{2}|19\d{2}|200|201|202)(?=$|[\s\-–.,)/])/g, " ")
+				.replace(/[\s\-–.,()/]+/g, "")
+				.trim();
+			return remainder.length === 0;
+		}
+
+		function parseCourseHeading(rawHeading: string): {num: string; name: string} | null {
+			const cleaned = rawHeading.replace(/[\u200e\u200f\u202a-\u202e]/g, "").replace(/\s+/g, " ").trim();
+			if (!cleaned) return null;
+			const withoutSemester = cleaned.replace(/\s*[-–—]\s*(?:קיץ|חורף|אביב)(?=$|\s*[-–—])/g, "").trim();
+
+			let num: string | null = null;
+			let name: string | null = null;
+			const nameFirst = /^(?<cname>.+?)\s+[-–—]\s+(?<cnum>\d{5,8})(?:\s+[-–—]\s+.*)?$/.exec(withoutSemester);
+			if (nameFirst?.groups) {
+				name = nameFirst.groups.cname.trim();
+				num = nameFirst.groups.cnum.trim();
+			} else {
+				const numFirst = /^(?<cnum>\d{5,8})\s+[-–—]\s+(?<cname>.+?)$/.exec(withoutSemester);
+				if (numFirst?.groups) {
+					num = numFirst.groups.cnum.trim();
+					name = numFirst.groups.cname.trim();
+				} else {
+					const paren = /^(?<cname>.+?)\s*\((?<cnum>\d{5,8})\)\s*$/.exec(withoutSemester);
+					if (paren?.groups) {
+						name = paren.groups.cname.trim();
+						num = paren.groups.cnum.trim();
+					}
+				}
+			}
+
+			if (!num || !name || isNumericOnlyCourseName(name)) return null;
+			return {num, name};
+		}
+
+		async function mergeMoodleCourseNames(newCourses: {[key: string]: string}) {
+			const existing = ((await chrome.storage.local.get({moodle_cal_courses: {}})).moodle_cal_courses ?? {}) as {
+				[key: string]: string;
+			};
+			const merged: {[key: string]: string} = {};
+			for (const [k, v] of Object.entries(existing)) {
+				if (k && typeof v === "string" && !isNumericOnlyCourseName(v)) merged[k] = v.trim();
+			}
+			for (const [k, v] of Object.entries(newCourses)) {
+				if (k && typeof v === "string" && !isNumericOnlyCourseName(v)) merged[k] = v.trim();
+			}
+			if (Object.keys(merged).length > 0) {
+				await chrome.storage.local.set({moodle_cal_courses: merged});
+			}
+		}
+
 		if (window.location.href.split("?")[0].endsWith(".pdf")) {
 			// PDF files
 			return;
@@ -201,18 +260,14 @@
 			).style.flex = "0 0 200px";
 			parentNode.querySelector(".tplus_main_actions")?.classList.remove("mt-3");
 
-			const userCourses: {[key: string]: string} = {},
-				courseNameRegex = /(?<cname>.+)\s-\s(?<cnum>[0-9]+)/,
-				semesterRegex = / - (?:חורף|אביב|קיץ)/;
-
+			const userCourses: {[key: string]: string} = {};
 			const courses = document.querySelectorAll(".tilecontainer") as NodeListOf<HTMLDivElement>;
 
 			for (const course of courses) {
 				const nameElement = course.querySelector("figcaption h3") as HTMLHeadingElement;
-				const nameMatch = nameElement.textContent.replace(semesterRegex, "").match(courseNameRegex);
-
-				if (!nameMatch?.groups) continue;
-				userCourses[nameMatch.groups.cnum.trim()] = nameMatch.groups.cname.trim();
+				const parsed = parseCourseHeading(nameElement?.textContent ?? "");
+				if (!parsed) continue;
+				userCourses[parsed.num] = parsed.name;
 
 				const downloadButtonContainer = document.createElement("div");
 				nameElement.parentElement!.prepend(downloadButtonContainer);
@@ -220,15 +275,19 @@
 				const downloadElement = create_download(downloadButtonContainer, courseMoodleID, 0, "");
 				downloadElement.style.backgroundImage = `url(${chrome.runtime.getURL("../icons/download.svg")})`;
 			}
-			if (Object.keys(userCourses).length > 0) await chrome.storage.local.set({moodle_cal_courses: userCourses});
+			if (Object.keys(userCourses).length > 0) await mergeMoodleCourseNames(userCourses);
 		} else {
 			const moodleNum = Array.from(document.body.classList)
 					.find((cls) => cls.startsWith("course-"))!
 					.split("-")[1],
 				course = document.title.match(/(?<cname>.+)\s-\s(?<csemester>.+)\s-\s(?<cnum>[0-9]+)/),
+				parsedTitle = parseCourseHeading(document.title),
 				buttons = await create_tp_buttons();
 
-			const course_num = course?.groups!.cnum.trim();
+			const course_num = course?.groups?.cnum.trim() ?? parsedTitle?.num;
+			if (parsedTitle) {
+				await mergeMoodleCourseNames({[parsedTitle.num]: parsedTitle.name});
+			}
 			if (course_num) {
 				create_download(buttons, parseInt(moodleNum), 0, "הורדת כל הקבצים בקורס");
 				const semester =

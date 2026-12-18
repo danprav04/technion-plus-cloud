@@ -6,6 +6,7 @@ import {
 	parseGradesIndexHtml,
 	type GradesPortalCourse,
 } from "./grades_parser.js";
+import {isNumericCourseName, resolveMissingCourseNamesViaSap} from "./course_names.js";
 
 const GRADES_INDEX_URL = "https://grades.technion.ac.il/index.aspx";
 const GRADES_CONTENT_URL = "https://grades.technion.ac.il/content.aspx";
@@ -116,7 +117,14 @@ async function attemptBackgroundGradesLogin(): Promise<{ok: true} | {ok: false; 
 
 	let tabId: number | undefined;
 	try {
-		const tab = await chrome.tabs.create({url: GRADES_INDEX_URL, active: false});
+		const windows = await chrome.windows.getAll({windowTypes: ["normal"]});
+		const targetWindow = windows.find((w) => w.focused && w.id !== undefined) ?? windows[0];
+		const windowId = targetWindow?.id;
+		if (windowId === undefined) {
+			return {ok: false, error: "login_required"};
+		}
+
+		const tab = await chrome.tabs.create({url: GRADES_INDEX_URL, active: false, windowId});
 		tabId = tab.id;
 		if (tabId === undefined) {
 			return {ok: false, error: "login_timeout"};
@@ -533,16 +541,25 @@ async function runGradesSync(options: {allowLoginTab?: boolean; reason?: string}
 		}
 	}
 
+	const missingNameRequests = gradedItems
+		.filter(({course}) => isNumericCourseName(course.name))
+		.map(({course}) => ({num: course.num, peryr: course.peryr, perid: course.perid}));
+	const sapResolvedNames =
+		missingNameRequests.length > 0 ? await resolveMissingCourseNamesViaSap(missingNameRequests) : {};
+
 	const pulledCourses: CalculatorCourse[] = gradedItems.map(({course, grade, binary}) => {
 		const cacheKey = buildPointsCacheKey(course.num, course.peryr, course.perid);
 		const sapPts = sapCatalogMap[cacheKey]?.points;
 		const points =
 			resolvedPointsByCid.get(course.cID) ??
 			(typeof sapPts === "number" && Number.isFinite(sapPts) && sapPts >= 0 ? sapPts : 0);
+		const resolvedName = isNumericCourseName(course.name)
+			? (sapResolvedNames[course.num] ?? course.name)
+			: course.name;
 		return {
 			id: generateCalculatorCourseId(course.num, course.year, course.semester),
 			num: course.num,
-			name: course.name,
+			name: resolvedName,
 			points,
 			binary,
 			grade,

@@ -1,6 +1,15 @@
 import {CommonPopup} from "./common_popup.js";
 import {CommonCalendar} from "./common_calendar.js";
 import {TE_AutoLogin} from "./service_worker.js";
+import {
+	buildCourseNameLookup,
+	formatResolvedCourseName,
+	isNumericCourseName,
+	lookupCourseName,
+	parseMoodleCategory,
+	resolveMissingCourseNamesViaSap,
+	type CourseNameLookupInput,
+} from "./course_names.js";
 
 function openMoodle(eventID: number, eventTimestamp: number): () => void {
 	return async () => {
@@ -59,6 +68,8 @@ await calendar.progress(async () => {
 		moodle_cal_prop: "",
 		moodle_cal_max: 0,
 		moodle_cal_courses: {},
+		sap_course_names_cache: {},
+		grades: [],
 		filter_toggles: {appeals: false, zooms: false, attendance: false, reserveDuty: false},
 		pinned_assignments: [],
 	});
@@ -102,15 +113,23 @@ await calendar.progress(async () => {
 		return {new_list: [], finished_list: []};
 	}
 	const ONE_DAY = 864e5,
-		now = new Date(),
-		semesters = {
-			"200": "חורף",
-			"201": "אביב",
-			"202": "קיץ",
-		};
+		now = new Date();
+	const sapCachedNames: Record<string, string> = {};
+	for (const [k, v] of Object.entries(storageData.sap_course_names_cache ?? {})) {
+		if (v?.name && !isNumericCourseName(v.name)) sapCachedNames[k] = v.name;
+	}
+	let coursesLookup = buildCourseNameLookup(storageData.moodle_cal_courses, sapCachedNames, storageData.grades);
+
 	const finishedEvents: number[] = [],
 		newAssignmentsList: HWAssignment[] = [],
-		finishedAssignmentsList: HWAssignment[] = [];
+		finishedAssignmentsList: HWAssignment[] = [],
+		pendingEntries: Array<{
+			assignment: HWAssignment;
+			courseNum: string | null;
+			semester: Semester | null;
+			rawText: string;
+		}> = [],
+		missingLookups = new Map<string, CourseNameLookupInput>();
 	let maxEventID = 0;
 	for (let i = 1; i < cal.length; i++) {
 		const eventID = parseInt(cal[i].split("UID:")[1].split("@moodle")[0]);
@@ -156,14 +175,14 @@ await calendar.progress(async () => {
 			year: "numeric",
 		});
 
-		const courseInfo: string[] = cal[i].split("CATEGORIES:")[1].split("\n")[0].trim().split(".");
-		const courseNum = courseInfo[0]?.replace(/[^0-9]/i, "").trim(),
-			semesterNum = (courseInfo[2] ?? courseInfo[1])?.replace(/[^0-9]/i, "").trim();
-		const course =
-			Object.hasOwn(storageData.moodle_cal_courses, courseNum) && semesterNum.toString() in semesters
-				? storageData.moodle_cal_courses[courseNum] +
-					(semesterNum ? ` - ${semesters[semesterNum as "200" | "201" | "202"]}` : "")
-				: courseInfo.toString();
+		const catInfo = parseMoodleCategory(cal[i].split("CATEGORIES:")[1].split("\n")[0]);
+		if (catInfo.courseNum && !lookupCourseName(catInfo.courseNum, coursesLookup) && !missingLookups.has(catInfo.courseNum)) {
+			missingLookups.set(catInfo.courseNum, {
+				num: catInfo.courseNum,
+				peryr: catInfo.peryr,
+				perid: catInfo.perid,
+			});
+		}
 
 		const eventDescriptionText = cal[i].split("DESCRIPTION:")[1];
 		let eventDescription: string = eventDescriptionText
@@ -177,7 +196,7 @@ await calendar.progress(async () => {
 		const event: HWAssignment = {
 			name: eventTitle,
 			description: eventDescription,
-			course: course,
+			course: "",
 			finalDate: eventTimeFinal,
 			newEh: eventID > storageData.moodle_cal_max,
 			goToFunc: openMoodle(eventID, eventDate.getTime()),
@@ -187,8 +206,36 @@ await calendar.progress(async () => {
 			done: finishedEh,
 			pinned: storageData.pinned_assignments.includes(eventID),
 		};
+		pendingEntries.push({
+			assignment: event,
+			courseNum: catInfo.courseNum,
+			semester: catInfo.semester,
+			rawText: catInfo.rawText,
+		});
 		if (finishedEh) finishedAssignmentsList.push(event);
 		else newAssignmentsList.push(event);
+	}
+
+	if (missingLookups.size > 0) {
+		const sapResolved = await resolveMissingCourseNamesViaSap(Array.from(missingLookups.values()));
+		if (Object.keys(sapResolved).length > 0) {
+			coursesLookup = buildCourseNameLookup(
+				storageData.moodle_cal_courses,
+				sapCachedNames,
+				sapResolved,
+				storageData.grades
+			);
+		}
+	}
+
+	for (const entry of pendingEntries) {
+		entry.assignment.course =
+			formatResolvedCourseName(
+				entry.courseNum ? null : entry.rawText,
+				entry.courseNum,
+				coursesLookup,
+				entry.semester
+			) ?? "";
 	}
 	await chrome.storage.local.set({
 		cal_seen: await calendar.removeCalendarAlert(storageData.cal_seen),

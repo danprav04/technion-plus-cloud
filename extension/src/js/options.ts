@@ -1,6 +1,7 @@
 import {resetBadge, resolveTheme, reverseString, xorStrings} from "./utils.js";
 import {TE_updateInfo} from "./service_worker.js";
 import {normalizeCloudSyncUrl} from "./cloud_sync.js";
+import {buildCourseNameLookup, extractCourseDigits, formatResolvedCourseName, isNumericCourseName} from "./course_names.js";
 import {renderSVG} from "uqr";
 
 const TRANSIENT_BACKUP_KEYS = new Set(["dl_queue", "dl_current", "bus_alerts", "cloud_sync_lock"]);
@@ -307,6 +308,9 @@ async function loadData() {
 		cs_cal_pass: "",
 		webwork_cal_enabled: false,
 		webwork_cal_courses: {},
+		moodle_cal_courses: {},
+		sap_course_names_cache: {},
+		grades: [],
 		notif_vol: 1,
 		theme: "light",
 		custom_name: "",
@@ -375,8 +379,20 @@ async function loadData() {
 	resolveTheme(storageData.theme);
 
 	if (storageData.webwork_cal_enabled) {
+		const sapCachedNames: Record<string, string> = {};
+		for (const [k, v] of Object.entries(storageData.sap_course_names_cache ?? {})) {
+			if (v?.name && !isNumericCourseName(v.name)) sapCachedNames[k] = v.name;
+		}
+		const coursesLookup = buildCourseNameLookup(
+			storageData.moodle_cal_courses,
+			sapCachedNames,
+			storageData.grades
+		);
 		const webworkCoursesElement = document.getElementById("ww_current") as HTMLSpanElement,
-			webworkCourseNames = Object.values(storageData.webwork_cal_courses).map((course) => course.name);
+			webworkCourseNames = Object.values(storageData.webwork_cal_courses).map((course) => {
+				const cnum = course.num ?? extractCourseDigits(course.name);
+				return formatResolvedCourseName(course.name, cnum, coursesLookup) ?? course.name;
+			});
 		webworkCoursesElement.style.display = "block";
 		if (0 < webworkCourseNames.length)
 			webworkCoursesElement.querySelector("span")!.textContent = webworkCourseNames.join(", ");

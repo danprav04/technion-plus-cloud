@@ -1,4 +1,10 @@
 import {resolveTheme} from "./utils";
+import {
+	buildCourseNameLookup,
+	isNumericCourseName,
+	lookupCourseName,
+	resolveMissingCourseNamesViaSap,
+} from "./course_names.js";
 
 const semesterOrder = {
 	"חורף": 1,
@@ -714,8 +720,35 @@ function setUpButtons() {
 }
 
 async function renderAllCourses() {
-	const storageData: StorageData = await chrome.storage.local.get({grades: []});
+	const storageData: StorageData = await chrome.storage.local.get({
+		grades: [],
+		moodle_cal_courses: {},
+		sap_course_names_cache: {},
+	});
 	const allGrades = storageData.grades;
+
+	const numericGrades = allGrades.filter((c) => isNumericCourseName(c.name) && c.num);
+	if (numericGrades.length > 0) {
+		const sapCachedNames: Record<string, string> = {};
+		for (const [k, v] of Object.entries(storageData.sap_course_names_cache ?? {})) {
+			if (v?.name && !isNumericCourseName(v.name)) sapCachedNames[k] = v.name;
+		}
+		let lookup = buildCourseNameLookup(storageData.moodle_cal_courses, sapCachedNames, allGrades);
+		const missing = numericGrades
+			.filter((c) => !lookupCourseName(c.num, lookup))
+			.map((c) => ({num: c.num}));
+		if (missing.length > 0) {
+			const sapNames = await resolveMissingCourseNamesViaSap(missing);
+			lookup = buildCourseNameLookup(storageData.moodle_cal_courses, sapCachedNames, sapNames, allGrades);
+		}
+		for (const course of allGrades) {
+			if (isNumericCourseName(course.name)) {
+				const resolved = lookupCourseName(course.num, lookup);
+				if (resolved) course.name = resolved;
+			}
+		}
+	}
+
 	let latestYear = 1912,
 		latestSemesterOrder = 0;
 

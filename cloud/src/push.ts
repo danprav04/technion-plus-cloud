@@ -1,6 +1,17 @@
 import {buildPushPayload, type VapidKeys} from "@block65/webcrypto-web-push";
+import {
+	buildCourseNameLookup,
+	extractCourseDigits,
+	formatResolvedCourseName,
+	isNumericCourseName,
+	lookupCourseName,
+	parseUnresolvedCourseLabel,
+	resolveCourseNamesFromSap,
+	type CourseNameLookupInput,
+} from "./courses";
 import type {
 	AssignmentRow,
+	CourseItem,
 	Env,
 	HWSystem,
 	IncomingAssignment,
@@ -234,7 +245,31 @@ export async function notifyNewAssignments(
 
 	if (fresh.length === 1) {
 		const item = fresh[0];
-		const sourceLabel = item.course || SYSTEM_LABELS[item.sys] || item.sys;
+		let resolvedCourse = item.course;
+		if (!resolvedCourse || isNumericCourseName(resolvedCourse)) {
+			const parsed = parseUnresolvedCourseLabel(resolvedCourse);
+			const targetNum = item.courseNum ?? parsed.num;
+			if (targetNum) {
+				const [cRes, gRes] = await env.DB.batch([
+					env.DB.prepare("SELECT num, name FROM courses"),
+					env.DB.prepare("SELECT num, name FROM grades"),
+				]);
+				let lookup = buildCourseNameLookup(
+					(cRes.results ?? []) as CourseItem[],
+					(gRes.results ?? []) as CourseItem[]
+				);
+				if (!lookupCourseName(targetNum, lookup)) {
+					const sap = await resolveCourseNamesFromSap([{num: targetNum}]);
+					lookup = buildCourseNameLookup(
+						(cRes.results ?? []) as CourseItem[],
+						sap,
+						(gRes.results ?? []) as CourseItem[]
+					);
+				}
+				resolvedCourse = formatResolvedCourseName(resolvedCourse, targetNum, lookup);
+			}
+		}
+		const sourceLabel = resolvedCourse || SYSTEM_LABELS[item.sys] || item.sys;
 		const dueSuffix = item.dueAt !== null ? ` • הגשה ${formatPushDate(item.dueAt)}` : "";
 		payload = {
 			title: `מטלה חדשה • ${sourceLabel}`,
@@ -336,6 +371,37 @@ export async function handleScheduledDeadlines(env: Env, now = Date.now()): Prom
 	if (triggers.length === 0) return;
 
 	if (triggers.length <= 3) {
+		const unresolvedTriggers = triggers.filter((t) => !t.row.course || isNumericCourseName(t.row.course));
+		if (unresolvedTriggers.length > 0) {
+			const [cRes, gRes] = await env.DB.batch([
+				env.DB.prepare("SELECT num, name FROM courses"),
+				env.DB.prepare("SELECT num, name FROM grades"),
+			]);
+			const courseRows = (cRes.results ?? []) as CourseItem[];
+			const gradeCourseRows = (gRes.results ?? []) as CourseItem[];
+			let lookup = buildCourseNameLookup(courseRows, gradeCourseRows);
+			const missing = new Map<string, CourseNameLookupInput>();
+			for (const trig of unresolvedTriggers) {
+				const parsed = parseUnresolvedCourseLabel(trig.row.course);
+				const digits = extractCourseDigits(trig.row.course_num ?? parsed.num);
+				if (digits && !lookupCourseName(digits, lookup) && !missing.has(digits)) {
+					missing.set(digits, {num: digits});
+				}
+			}
+			if (missing.size > 0) {
+				const sap = await resolveCourseNamesFromSap(Array.from(missing.values()));
+				if (Object.keys(sap).length > 0) {
+					lookup = buildCourseNameLookup(courseRows, sap, gradeCourseRows);
+				}
+			}
+			for (const trig of unresolvedTriggers) {
+				const parsed = parseUnresolvedCourseLabel(trig.row.course);
+				const targetNum = trig.row.course_num ?? parsed.num;
+				const resolved = formatResolvedCourseName(trig.row.course, targetNum, lookup);
+				if (resolved) trig.row.course = resolved;
+			}
+		}
+
 		const sentEntries: Array<{uid: string; kind: NotificationKind}> = [];
 		for (const trig of triggers) {
 			const courseLabel = trig.row.course || SYSTEM_LABELS[trig.row.sys] || trig.row.sys;

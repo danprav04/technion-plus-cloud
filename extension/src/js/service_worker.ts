@@ -1,6 +1,14 @@
 import {reverseString, xorStrings, calculateBuses, parseHtmlSafely} from "./utils.js";
 import {TE_cloudSync, TE_scheduleCloudSync, TE_testCloudConnection} from "./cloud_sync.js";
 import {TE_syncGrades} from "./grades_sync.js";
+import {
+	buildCourseNameLookup,
+	getCourseNumCandidates,
+	isNumericCourseName,
+	lookupCourseName,
+	parseMoodleCourseHeading,
+	resolveMissingCourseNamesViaSap,
+} from "./course_names.js";
 
 const isBackgroundContext = typeof window === "undefined" || !window.location.pathname.startsWith("/html/");
 const CLOUD_SYNC_WATCHED_KEYS = new Set([
@@ -14,9 +22,26 @@ const CLOUD_SYNC_WATCHED_KEYS = new Set([
 	"moodle_cal_max",
 ]);
 
-const courseRegex = /(?<cname>.+)\s-\s(?<cnum>\d{6,8})/,
-	semesterRegex = / - (?:קיץ|חורף|אביב)/;
 const delay = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+async function findNormalWindowId(): Promise<number | null> {
+	try {
+		const windows = await chrome.windows.getAll({windowTypes: ["normal"]});
+		if (windows.length === 0) return null;
+		const focused = windows.find((w) => w.focused && w.id !== undefined);
+		return (focused ?? windows[0]).id ?? null;
+	} catch {
+		return null;
+	}
+}
+
+function isMoodleLoggedInUrl(rawUrl: string | undefined): boolean {
+	if (!rawUrl) return false;
+	return (
+		/^https:\/\/moodle26\.technion\.ac\.il\/(?:my\/?)?(?:\?.*|#.*)?$/i.test(rawUrl) &&
+		!/\/(?:login|auth)\//i.test(rawUrl)
+	);
+}
 
 async function TE_setStorage(data: Partial<StorageData>, callerName = "unknown") {
 	try {
@@ -165,6 +190,7 @@ async function XHR(
 }
 
 async function TE_AutoLoginNormal(headRequestEh: boolean) {
+	let tabId: number | undefined;
 	try {
 		const initialResponse = await XHR(
 			"https://moodle26.technion.ac.il/auth/oidc/",
@@ -184,7 +210,13 @@ async function TE_AutoLoginNormal(headRequestEh: boolean) {
 			enable_login: false,
 		});
 		if (!loginDetails.enable_login) {
-			console.error("TPP: No username/password");
+			console.warn("TPP: No username/password configured for Moodle auto-login");
+			return {response: "Error", responseURL: ""};
+		}
+
+		const windowId = await findNormalWindowId();
+		if (windowId === null) {
+			console.warn(`TPP Auto login: skipped Moodle tab login at ${Date.now()} (no normal browser window open)`);
 			return {response: "Error", responseURL: ""};
 		}
 
@@ -196,15 +228,20 @@ async function TE_AutoLoginNormal(headRequestEh: boolean) {
 			`${loginDetails.username}@${loginDetails.email_server ? "campus." : ""}technion.ac.il`
 		);
 		const URL = `${urlParts[0]}?${params.toString()}`;
-		const tab = await chrome.tabs.create({url: URL, active: false});
-		const tabId = tab.id as number;
+		const tab = await chrome.tabs.create({url: URL, active: false, windowId});
+		const activeTabId = tab.id;
+		if (activeTabId === undefined) {
+			return {response: "Error", responseURL: ""};
+		}
+		tabId = activeTabId;
 
 		const MAX_RETRIES = 30,
 			RETRY_DELAY = 500;
 		for (let retryCount = 0; retryCount < MAX_RETRIES; retryCount++) {
-			const currentTab = await chrome.tabs.get(tabId);
-			if (currentTab.url === "https://moodle26.technion.ac.il/") {
-				await chrome.tabs.remove(tabId);
+			const currentTab = await chrome.tabs.get(activeTabId);
+			if (isMoodleLoggedInUrl(currentTab.url)) {
+				await chrome.tabs.remove(activeTabId).catch(() => {});
+				tabId = undefined;
 				const finalResponse = await XHR(
 					"https://moodle26.technion.ac.il/auth/oidc/",
 					"document",
@@ -218,16 +255,20 @@ async function TE_AutoLoginNormal(headRequestEh: boolean) {
 			await delay(RETRY_DELAY);
 		}
 
-		await chrome.tabs.remove(tabId);
-		console.error("TPP: Could not login to moodle, possibly wrong username/password.");
+		console.warn("TPP: Could not login to moodle, possibly wrong username/password or interactive login required.");
 		return {response: "Error", responseURL: ""};
 	} catch (err) {
-		console.error(`TPP Auto login: could not connect to moodle at ${Date.now()}`, err);
+		console.warn(`TPP Auto login: could not connect to moodle at ${Date.now()}`, err);
 		return {response: "Error", responseURL: ""};
+	} finally {
+		if (tabId !== undefined) {
+			await chrome.tabs.remove(tabId).catch(() => {});
+		}
 	}
 }
 
 async function TE_AutoLoginExternal() {
+	let tabId: number | undefined;
 	try {
 		const initialResponse = await XHR("https://moodle26.technion.ac.il/", "document", [
 			"CourseNames",
@@ -239,8 +280,18 @@ async function TE_AutoLoginExternal() {
 			return initialResponse;
 		}
 
-		const tab = await chrome.tabs.create({url: "https://moodle26.technion.ac.il/", active: false});
-		const tabId = tab.id as number;
+		const windowId = await findNormalWindowId();
+		if (windowId === null) {
+			console.warn(`TPP Auto login: skipped external Moodle tab login at ${Date.now()} (no normal browser window open)`);
+			return {response: "Error", responseURL: ""};
+		}
+
+		const tab = await chrome.tabs.create({url: "https://moodle26.technion.ac.il/", active: false, windowId});
+		const activeTabId = tab.id;
+		if (activeTabId === undefined) {
+			return {response: "Error", responseURL: ""};
+		}
+		tabId = activeTabId;
 
 		const MAX_RETRIES = 8,
 			RETRY_DELAY = 1000;
@@ -254,7 +305,8 @@ async function TE_AutoLoginExternal() {
 					"CourseLinks",
 				]);
 				if (finalResponse.response["UserText"]) {
-					await chrome.tabs.remove(tabId);
+					await chrome.tabs.remove(activeTabId).catch(() => {});
+					tabId = undefined;
 					console.log(`TPP Auto login: Connection was made at ${Date.now()}`);
 					return finalResponse;
 				}
@@ -265,12 +317,15 @@ async function TE_AutoLoginExternal() {
 			retryCount++;
 		}
 
-		await chrome.tabs.remove(tabId);
-		console.error("TPP: Could not login to moodle, possibly wrong username/password.");
+		console.warn("TPP: Could not login to moodle, possibly wrong username/password or interactive login required.");
 		return {response: "Error", responseURL: ""};
 	} catch (err) {
-		console.error(`TPP Auto login: could not connect to moodle at ${Date.now()}`, err);
+		console.warn(`TPP Auto login: could not connect to moodle at ${Date.now()}`, err);
 		return {response: "Error", responseURL: ""};
+	} finally {
+		if (tabId !== undefined) {
+			await chrome.tabs.remove(tabId).catch(() => {});
+		}
 	}
 }
 
@@ -343,13 +398,21 @@ async function TE_getCoursesMoodle(moodleData: {response: any}) {
 		return;
 	}
 
-	const courses: {[key: string]: string} = {},
-		coursesResponse: string = moodleData.response["CourseNames"];
-	for (const courseHTML of coursesResponse) {
-		const match = courseHTML.replace(semesterRegex, "").match(courseRegex);
-		if (match) {
-			const {cnum, cname} = match.groups as {cnum: string; cname: string};
-			courses[cnum.trim()] = cname.trim();
+	const existing = ((await chrome.storage.local.get({moodle_cal_courses: {}})).moodle_cal_courses ?? {}) as {
+		[key: string]: string;
+	};
+	const courses: {[key: string]: string} = {};
+	for (const [k, v] of Object.entries(existing)) {
+		if (k && typeof v === "string" && !isNumericCourseName(v)) {
+			courses[k] = v.trim();
+		}
+	}
+
+	const coursesResponse: string[] = moodleData.response["CourseNames"];
+	for (const courseHeading of coursesResponse) {
+		const parsed = parseMoodleCourseHeading(courseHeading);
+		if (parsed) {
+			courses[parsed.num] = parsed.name;
 		}
 	}
 
@@ -611,30 +674,62 @@ async function TE_webworkScan() {
 
 async function TE_getWebwork(
 	moodleData: {response: any; responseURL: string},
-	existingWebworkCourses: {[key: string]: {name: string; lti: string}}
+	existingWebworkCourses: {[key: string]: {name: string; lti: string; num?: string}}
 ) {
 	if (!moodleData.response["CourseNames"] || moodleData.response["CourseNames"].length === 0) {
 		console.error("TPP: failed to fetch webwork courses.");
 		return;
 	}
 
+	const storageSnapshot = (await chrome.storage.local.get({
+		moodle_cal_courses: {},
+		sap_course_names_cache: {},
+		grades: [],
+	})) as Pick<StorageData, "moodle_cal_courses" | "sap_course_names_cache" | "grades">;
+	const sapCachedNames: Record<string, string> = {};
+	for (const [k, v] of Object.entries(storageSnapshot.sap_course_names_cache ?? {})) {
+		if (v?.name && !isNumericCourseName(v.name)) sapCachedNames[k] = v.name;
+	}
+	const courseLookup = buildCourseNameLookup(
+		storageSnapshot.moodle_cal_courses,
+		sapCachedNames,
+		storageSnapshot.grades
+	);
+
 	const newWebworkCourses: StorageData["webwork_cal_courses"] = {},
 		courseUrlElements = moodleData.response["CourseLinks"],
 		courseHeadings = moodleData.response["CourseNames"],
 		webworkRegex = /webwork|וובוורק|ווב-וורק/i,
 		// HARDCODED COURSE NUMBERS, thanks to Cheesefork
-		mathCourseNums = (await XHR(chrome.runtime.getURL("../resources/math_courses.json"), "json")).response;
+		mathCourseNums = new Set<string>(
+			((await XHR(chrome.runtime.getURL("../resources/math_courses.json"), "json")).response ?? []) as string[]
+		);
 
 	for (let i = 0; i < courseUrlElements.length; i++) {
-		const courseMatch = courseHeadings[i].replace(semesterRegex, "").match(courseRegex);
-		if (!courseMatch) continue;
+		const heading = String(courseHeadings[i] ?? "");
+		const parsedHeading = parseMoodleCourseHeading(heading);
+		const rawNumMatch = /(?:^|\D)(\d{5,8})(?=\D|$)/.exec(heading);
+		const cnum = parsedHeading?.num ?? rawNumMatch?.[1] ?? "";
+		if (!cnum) continue;
 
-		const {cname, cnum} = courseMatch.groups;
-		if (!mathCourseNums.includes(cnum)) continue;
+		const isMathCourse = getCourseNumCandidates(cnum).some((cand) => mathCourseNums.has(cand));
+		if (!isMathCourse) continue;
 
 		const courseID: string = courseUrlElements[i].split("id=")[1];
-		if (existingWebworkCourses[courseID]) {
-			newWebworkCourses[courseID] = existingWebworkCourses[courseID];
+		let resolvedName = parsedHeading?.name ?? lookupCourseName(cnum, courseLookup);
+		if (!resolvedName || isNumericCourseName(resolvedName)) {
+			const sapResolved = await resolveMissingCourseNamesViaSap([{num: cnum}]);
+			resolvedName = sapResolved[cnum] ?? lookupCourseName(cnum, sapResolved);
+		}
+
+		const existing = existingWebworkCourses[courseID];
+		if (existing) {
+			const cleanExistingName = !isNumericCourseName(existing.name) ? existing.name : null;
+			newWebworkCourses[courseID] = {
+				lti: existing.lti,
+				name: cleanExistingName ?? resolvedName ?? existing.name,
+				num: existing.num ?? cnum,
+			};
 			continue;
 		}
 		const ltiPage = await XHR(`https://moodle26.technion.ac.il/mod/lti/index.php?id=${courseID}`, "document", [
@@ -642,7 +737,13 @@ async function TE_getWebwork(
 		]);
 		const links: {text: string; href: string}[] = ltiPage.response["WebworkLinks"];
 		const match = links.find((link) => webworkRegex.test(link.text));
-		if (match) newWebworkCourses[courseID] = {name: cname.trim(), lti: match.href!.split("id=")[1]};
+		if (match) {
+			newWebworkCourses[courseID] = {
+				name: resolvedName ?? cnum,
+				lti: match.href!.split("id=")[1],
+				num: cnum,
+			};
+		}
 	}
 
 	await TE_setStorage({webwork_cal_courses: newWebworkCourses}, "webworkCourses");
@@ -789,21 +890,31 @@ export async function TE_updateInfo() {
 	if (moodleCheckDueEh || webworkCheckDueEh) {
 		try {
 			const moodleData = await TE_AutoLogin();
+			const hasMoodlePageData =
+				Boolean(moodleData) && typeof moodleData.response === "object" && moodleData.response !== null;
 			if (moodleCheckDueEh) {
-				await TE_getCoursesMoodle(moodleData);
-				await TE_checkCalendarProp(storageData.moodle_cal_prop);
-				await TE_alertMoodleCalendar(
-					storageData.cal_seen,
-					storageData.moodle_cal_prop,
-					storageData.moodle_cal_max,
-					storageData.filter_toggles
-				);
+				let moodleCalProp = storageData.moodle_cal_prop;
+				if (hasMoodlePageData) {
+					await TE_getCoursesMoodle(moodleData);
+					if (!moodleCalProp) {
+						await TE_checkCalendarProp(moodleCalProp);
+						moodleCalProp = (await chrome.storage.local.get({moodle_cal_prop: ""})).moodle_cal_prop as string;
+					}
+				}
+				if (moodleCalProp && moodleCalProp !== "0") {
+					await TE_alertMoodleCalendar(
+						storageData.cal_seen,
+						moodleCalProp,
+						storageData.moodle_cal_max,
+						storageData.filter_toggles
+					);
+				}
 			}
-			if (webworkCheckDueEh) {
+			if (webworkCheckDueEh && hasMoodlePageData) {
 				await TE_getWebwork(moodleData, storageData.webwork_cal_courses);
 			}
 		} catch (err) {
-			console.error(`TPP: forced_login_err:`, err);
+			console.warn(`TPP: forced_login_err:`, err);
 		}
 	}
 
@@ -1086,7 +1197,12 @@ chrome.alarms.onAlarm.addListener(async (alarm) => {
 chrome.runtime.onInstalled.addListener(async (details) => {
 	if (details.reason === "install")
 		console.log("Technion++: Welcome!"); // TODO: Do something in the future
-	else if (details.reason === "update") await chrome.tabs.create({url: "html/release_notes.html"});
+	else if (details.reason === "update") {
+		const windowId = await findNormalWindowId();
+		if (windowId !== null) {
+			await chrome.tabs.create({url: "html/release_notes.html", windowId}).catch(() => {});
+		}
+	}
 
 	if (details.reason === "update" && details.previousVersion) {
 		if (details.previousVersion < "4.5.0") {

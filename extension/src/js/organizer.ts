@@ -1,5 +1,6 @@
 import {toggleDoneOriginal} from "./common_calendar";
 import {resolveTheme} from "./utils";
+import {isNumericCourseName} from "./course_names.js";
 
 function insertMessage(messageText: string, errorEh: boolean = true) {
 	const element = document.getElementById("error")!.appendChild(document.createElement("div"));
@@ -105,15 +106,23 @@ function insertAssignments(newAssignments: HWAssignment[], finishedAssignments: 
 		else {
 			if (assignmentData.newEh) newAssigment.classList.add("starred");
 			if (assignmentData.sys === "cs") {
-				assignmentData.course = assignmentData.description;
-				assignmentData.description = "";
+				if (
+					(!assignmentData.course || isNumericCourseName(assignmentData.course)) &&
+					assignmentData.description &&
+					!isNumericCourseName(assignmentData.description)
+				) {
+					assignmentData.course = assignmentData.description;
+					assignmentData.description = "";
+				} else if (assignmentData.description === assignmentData.course) {
+					assignmentData.description = "";
+				}
 			}
 			const icons = {
 				webwork: ["webwork.svg", "וובוורק"],
 				moodle: ["moodle.svg", "מודל"],
 				cs: ["cs.png", 'מדמ"ח'],
 			};
-			courses.add(assignmentData.course!);
+			if (assignmentData.course) courses.add(assignmentData.course);
 			(newAssigment.querySelector(".system") as HTMLImageElement).src =
 				`../icons/${icons[assignmentData.sys][0]}`;
 			(newAssigment.querySelector(".system") as HTMLImageElement).title = ` מטלת${icons[assignmentData.sys][1]}`;
@@ -121,8 +130,12 @@ function insertAssignments(newAssignments: HWAssignment[], finishedAssignments: 
 			if (assignmentData.name.includes("נפתח:"))
 				newAssigment.querySelectorAll(".end_time > span")[0]!.textContent = "תאריך פתיחה:";
 			newAssigment.querySelector(".assignment_name")!.textContent = assignmentData.name;
-			newAssigment.querySelector(".course_name")!.textContent += `קורס: ${assignmentData.course}`;
-			newAssigment.dataset.course = `#${assignmentData.course}`;
+			const courseEl = newAssigment.querySelector(".course_name") as HTMLElement | null;
+			if (courseEl) {
+				if (assignmentData.course) courseEl.textContent += `קורס: ${assignmentData.course}`;
+				else courseEl.remove();
+			}
+			newAssigment.dataset.course = assignmentData.course ? `#${assignmentData.course}` : "";
 			newAssigment.querySelector(".assignment_description")!.textContent = assignmentData.description;
 			newAssigment.querySelectorAll(".end_time > span")[1]!.textContent = assignmentData.finalDate!;
 

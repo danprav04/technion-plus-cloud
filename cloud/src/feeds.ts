@@ -1,3 +1,13 @@
+import {
+	buildCourseNameLookup,
+	extractCourseDigits,
+	formatResolvedCourseName,
+	isNumericCourseName,
+	lookupCourseName,
+	parseMoodleCategory,
+	resolveCourseNamesFromSap,
+	type CourseNameLookupInput,
+} from "./courses";
 import {notifyNewAssignments} from "./push";
 import type {
 	CloudFeedRow,
@@ -14,12 +24,6 @@ const FETCH_TIMEOUT_MS = 15_000;
 const MOODLE_BASE_URL = "https://moodle26.technion.ac.il/calendar/export_execute.php";
 
 export const CAL_PROP_RE = /^userid=\d+&authtoken=[a-zA-Z0-9_-]{8,128}$/;
-
-const MOODLE_SEMESTERS: Record<string, string> = {
-	"200": "חורף",
-	"201": "אביב",
-	"202": "קיץ",
-};
 
 export const DEFAULT_FILTER_TOGGLES: MoodleFilterToggles = {
 	appeals: false,
@@ -95,10 +99,31 @@ function unescapeIcalText(value: string): string {
 }
 
 export interface ParseMoodleCloudOptions {
-	courses: Record<string, string>;
+	courses: Record<string, string> | Map<string, string>;
 	filterToggles: MoodleFilterToggles;
 	nowMs?: number;
 	maxDescriptionLength?: number;
+}
+
+export function extractMoodleCategoryLookups(rawIcal: string): CourseNameLookupInput[] {
+	const unfolded = unfoldIcal(rawIcal);
+	const events = unfolded.split("BEGIN:VEVENT");
+	const byNum = new Map<string, CourseNameLookupInput>();
+
+	for (let i = 1; i < events.length; i++) {
+		const categoriesPart = events[i].split("CATEGORIES:")[1];
+		if (!categoriesPart) continue;
+		const parsed = parseMoodleCategory(categoriesPart.split("\n")[0]);
+		if (parsed.courseNum && !byNum.has(parsed.courseNum)) {
+			byNum.set(parsed.courseNum, {
+				num: parsed.courseNum,
+				peryr: parsed.peryr,
+				perid: parsed.perid,
+			});
+		}
+	}
+
+	return Array.from(byNum.values());
 }
 
 export function parseMoodleIcalCloud(rawIcal: string, options: ParseMoodleCloudOptions): IncomingAssignment[] {
@@ -108,6 +133,7 @@ export function parseMoodleIcalCloud(rawIcal: string, options: ParseMoodleCloudO
 
 	const nowMs = options.nowMs ?? Date.now();
 	const maxDescriptionLength = options.maxDescriptionLength ?? 500;
+	const coursesLookup = buildCourseNameLookup(options.courses);
 	const byUid = new Map<string, IncomingAssignment>();
 
 	for (let i = 1; i < events.length; i++) {
@@ -157,17 +183,14 @@ export function parseMoodleIcalCloud(rawIcal: string, options: ParseMoodleCloudO
 		const dueMs = new Date(eventDateAndTimeStr).getTime();
 		if (Number.isNaN(dueMs) || dueMs < nowMs - ONE_DAY_MS) continue;
 
-		const courseInfo = categoriesPart.split("\n")[0].trim().split(".");
-		const rawCourseNum = courseInfo[0]?.replace(/[^0-9]/i, "").trim() ?? "";
-		const semesterNum = (courseInfo[2] ?? courseInfo[1])?.replace(/[^0-9]/i, "").trim() ?? "";
-		const semesterLabel = semesterNum in MOODLE_SEMESTERS ? ` - ${MOODLE_SEMESTERS[semesterNum]}` : "";
-		const courseName =
-			Object.hasOwn(options.courses, rawCourseNum) && semesterLabel
-				? options.courses[rawCourseNum] + semesterLabel
-				: /^\d+$/.test(rawCourseNum)
-					? rawCourseNum + semesterLabel
-					: courseInfo.toString();
-		const courseNum = /^\d+$/.test(rawCourseNum) ? rawCourseNum : null;
+		const catInfo = parseMoodleCategory(categoriesPart.split("\n")[0]);
+		const courseNum = catInfo.courseNum;
+		const courseName = formatResolvedCourseName(
+			catInfo.courseNum ? null : catInfo.rawText,
+			courseNum,
+			coursesLookup,
+			catInfo.semester
+		);
 
 		const descPart = block.split("DESCRIPTION:")[1];
 		let description = "";
@@ -188,7 +211,7 @@ export function parseMoodleIcalCloud(rawIcal: string, options: ParseMoodleCloudO
 			eventId,
 			title,
 			description,
-			course: courseName || null,
+			course: courseName,
 			courseNum,
 			dueAt: dueMs,
 			done: false,
@@ -345,6 +368,7 @@ export async function syncMoodleFromCloud(
 
 	const preRead = await env.DB.batch([
 		env.DB.prepare("SELECT num, name FROM courses"),
+		env.DB.prepare("SELECT num, name FROM grades"),
 		env.DB.prepare("SELECT uid, done, pinned FROM assignments WHERE sys = 'moodle'"),
 		env.DB.prepare("SELECT uid, action FROM pending_actions WHERE uid LIKE 'moodle:%' ORDER BY id ASC"),
 		env.DB.prepare("SELECT COUNT(*) AS cnt FROM assignments"),
@@ -352,18 +376,16 @@ export async function syncMoodleFromCloud(
 	]);
 
 	const courseRows = (preRead[0].results ?? []) as CourseItem[];
-	const coursesMap: Record<string, string> = Object.create(null);
-	for (const c of courseRows) {
-		coursesMap[c.num] = c.name;
-	}
+	const gradeCourseRows = (preRead[1].results ?? []) as CourseItem[];
+	let coursesLookup = buildCourseNameLookup(courseRows, gradeCourseRows);
 
 	const existingMoodleMap = new Map<string, {done: boolean; pinned: boolean}>();
-	for (const r of (preRead[1].results ?? []) as Array<{uid: string; done: number; pinned: number}>) {
+	for (const r of (preRead[2].results ?? []) as Array<{uid: string; done: number; pinned: number}>) {
 		existingMoodleMap.set(r.uid, {done: Boolean(r.done), pinned: Boolean(r.pinned)});
 	}
 
 	const pendingOverrides = new Map<string, {done?: boolean; pinned?: boolean}>();
-	for (const p of (preRead[2].results ?? []) as Array<{uid: string; action: PendingActionType}>) {
+	for (const p of (preRead[3].results ?? []) as Array<{uid: string; action: PendingActionType}>) {
 		const cur = pendingOverrides.get(p.uid) ?? {};
 		if (p.action === "done") cur.done = true;
 		else if (p.action === "undone") cur.done = false;
@@ -372,8 +394,8 @@ export async function syncMoodleFromCloud(
 		pendingOverrides.set(p.uid, cur);
 	}
 
-	const existingTotal = Number((preRead[3].results?.[0] as {cnt: number} | undefined)?.cnt ?? 0);
-	const maxTs = Number((preRead[4].results?.[0] as {max_ts: number} | undefined)?.max_ts ?? 0);
+	const existingTotal = Number((preRead[4].results?.[0] as {cnt: number} | undefined)?.cnt ?? 0);
+	const maxTs = Number((preRead[5].results?.[0] as {max_ts: number} | undefined)?.max_ts ?? 0);
 	const syncedAt = Math.max(now, maxTs + 1);
 
 	const filterToggles: MoodleFilterToggles = {
@@ -383,14 +405,48 @@ export async function syncMoodleFromCloud(
 		reserveDuty: Boolean(decrypted.filterToggles?.reserveDuty),
 	};
 
+	const categoryLookups = extractMoodleCategoryLookups(rawIcal);
+	const missingRequests = categoryLookups.filter((req) => !lookupCourseName(req.num, coursesLookup));
+	const newlyResolvedCourses: CourseItem[] = [];
+
+	if (missingRequests.length > 0) {
+		const sapResolved = await resolveCourseNamesFromSap(missingRequests);
+		if (Object.keys(sapResolved).length > 0) {
+			for (const [num, name] of Object.entries(sapResolved)) {
+				if (num && name && !isNumericCourseName(name)) {
+					newlyResolvedCourses.push({num, name});
+				}
+			}
+			coursesLookup = buildCourseNameLookup(courseRows, sapResolved, gradeCourseRows);
+		}
+	}
+
 	const parsed = parseMoodleIcalCloud(rawIcal, {
-		courses: coursesMap,
+		courses: coursesLookup,
 		filterToggles,
 		nowMs: now,
 	});
 
 	const newlyAddedOpen: IncomingAssignment[] = [];
 	const stmts: D1PreparedStatement[] = [];
+
+	const upsertCourseSql = `
+		INSERT INTO courses (num, name, updated_at) VALUES (?, ?, ?)
+		ON CONFLICT(num) DO UPDATE SET name = excluded.name, updated_at = excluded.updated_at
+	`;
+	for (const c of newlyResolvedCourses) {
+		stmts.push(env.DB.prepare(upsertCourseSql).bind(c.num, c.name, syncedAt));
+	}
+	// Also repair any existing numeric-only rows in courses if grades/SAP resolved them
+	for (const c of courseRows) {
+		if (isNumericCourseName(c.name)) {
+			const digits = extractCourseDigits(c.num) ?? c.num;
+			const resolved = lookupCourseName(digits, coursesLookup);
+			if (resolved) {
+				stmts.push(env.DB.prepare(upsertCourseSql).bind(c.num, resolved, syncedAt));
+			}
+		}
+	}
 
 	const upsertSql = `
 		INSERT INTO assignments (
@@ -474,7 +530,7 @@ export async function syncMoodleFromCloud(
 			syncedAt,
 			JSON.stringify({version: "cloud", browser: "cloudflare"}),
 			JSON.stringify({moodle: {ok: true, error: null, count: parsed.length}}),
-			JSON.stringify({assignments: parsed.length, courses: 0, grades: null})
+			JSON.stringify({assignments: parsed.length, courses: newlyResolvedCourses.length, grades: null})
 		)
 	);
 	stmts.push(

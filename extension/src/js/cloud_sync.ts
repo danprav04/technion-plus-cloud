@@ -1,6 +1,22 @@
-import {buildUserAgendaAssignments, buildWebworkAssignments, parseCsIcal, parseMoodleIcal} from "./hw_parsers.js";
+import {
+	buildUserAgendaAssignments,
+	buildWebworkAssignments,
+	extractMoodleCategoryLookups,
+	parseCsIcal,
+	parseMoodleIcal,
+} from "./hw_parsers.js";
 import {TE_syncGrades} from "./grades_sync.js";
 import {reverseString, xorStrings} from "./utils.js";
+import {
+	buildCourseNameLookup,
+	extractCourseDigits,
+	formatResolvedCourseName,
+	isNumericCourseName,
+	lookupCourseName,
+	parseUnresolvedCourseLabel,
+	resolveMissingCourseNamesViaSap,
+	type CourseNameLookupInput,
+} from "./course_names.js";
 
 const SYNC_TIMEOUT_MS = 20_000;
 const FETCH_TIMEOUT_MS = 15_000;
@@ -300,6 +316,7 @@ async function gatherCloudPayload(): Promise<{
 		user_agenda: {},
 		pinned_assignments: [],
 		cloud_autonomous_moodle: true,
+		sap_course_names_cache: {},
 	})) as Pick<
 		StorageData,
 		| "quick_login"
@@ -320,8 +337,16 @@ async function gatherCloudPayload(): Promise<{
 		| "user_agenda"
 		| "pinned_assignments"
 		| "cloud_autonomous_moodle"
+		| "sap_course_names_cache"
 	>;
 	const rawGrades = await chrome.storage.local.get(["grades"]);
+	const gradesList = Array.isArray(rawGrades.grades) ? (rawGrades.grades as CalculatorCourse[]) : undefined;
+
+	const sapCachedNames: Record<string, string> = {};
+	for (const [k, v] of Object.entries(data.sap_course_names_cache ?? {})) {
+		if (v?.name && !isNumericCourseName(v.name)) sapCachedNames[k] = v.name;
+	}
+	let coursesLookup = buildCourseNameLookup(data.moodle_cal_courses, sapCachedNames, gradesList);
 
 	const assignments: CloudAssignment[] = [];
 	const sources: CloudSyncSources = {
@@ -334,6 +359,7 @@ async function gatherCloudPayload(): Promise<{
 	const moodleEnabled = Boolean(
 		data.quick_login && (data.enable_login || data.external_enable) && data.moodle_cal_enabled
 	);
+	let rawMoodleBody: string | null = null;
 	try {
 		if (!moodleEnabled) {
 			sources.moodle = {ok: false, error: "disabled", count: 0};
@@ -351,15 +377,7 @@ async function gatherCloudPayload(): Promise<{
 				if (body.trim() === "Invalid authentication") {
 					sources.moodle = {ok: false, error: "auth", count: 0};
 				} else {
-					const moodleItems = parseMoodleIcal(body, {
-						courses: data.moodle_cal_courses ?? {},
-						finishedIds: data.moodle_cal_finished ?? [],
-						pinnedIds: data.pinned_assignments ?? [],
-						filterToggles: data.filter_toggles,
-						maxDescriptionLength: 500,
-					});
-					assignments.push(...moodleItems);
-					sources.moodle = {ok: true, error: null, count: moodleItems.length};
+					rawMoodleBody = body;
 				}
 			}
 		}
@@ -368,6 +386,7 @@ async function gatherCloudPayload(): Promise<{
 		sources.moodle = {ok: false, error: classifyError(err), count: 0};
 	}
 
+	let rawCsBody: string | null = null;
 	try {
 		if (!data.cs_cal_enabled) {
 			sources.cs = {ok: false, error: "disabled", count: 0};
@@ -385,17 +404,7 @@ async function gatherCloudPayload(): Promise<{
 				} else if (!res.ok) {
 					sources.cs = {ok: false, error: `http_${res.status}`, count: 0};
 				} else {
-					const body = await res.text();
-					const parsed = parseCsIcal(body, {
-						finishedIds: data.cs_cal_finished ?? [],
-						pinnedIds: data.pinned_assignments ?? [],
-					});
-					if (!parsed.ok) {
-						sources.cs = {ok: false, error: parsed.error, count: 0};
-					} else {
-						assignments.push(...parsed.assignments);
-						sources.cs = {ok: true, error: null, count: parsed.assignments.length};
-					}
+					rawCsBody = await res.text();
 				}
 			}
 		}
@@ -404,9 +413,104 @@ async function gatherCloudPayload(): Promise<{
 		sources.cs = {ok: false, error: classifyError(err), count: 0};
 	}
 
+	// Collect any missing or numeric-only course numbers across Moodle, CS, WeBWorK, UA, and Grades
+	const missingLookupMap = new Map<string, CourseNameLookupInput>();
+	const queueMissingNum = (num: string | null | undefined, peryr?: string | null, perid?: string | null) => {
+		const digits = extractCourseDigits(num);
+		if (!digits) return;
+		if (lookupCourseName(digits, coursesLookup)) return;
+		if (!missingLookupMap.has(digits)) {
+			missingLookupMap.set(digits, {num: digits, peryr: peryr ?? null, perid: perid ?? null});
+		}
+	};
+
+	if (rawMoodleBody) {
+		for (const item of extractMoodleCategoryLookups(rawMoodleBody)) {
+			queueMissingNum(item.num, item.peryr, item.perid);
+		}
+	}
+
 	const webworkEnabled = Boolean(
 		data.quick_login && (data.enable_login || data.external_enable) && data.webwork_cal_enabled
 	);
+	if (webworkEnabled) {
+		for (const ww of Object.values(data.webwork_cal_courses ?? {})) {
+			if (ww && isNumericCourseName(ww.name)) {
+				queueMissingNum(ww.num ?? extractCourseDigits(ww.name));
+			}
+		}
+	}
+	for (const ua of Object.values(data.user_agenda ?? {})) {
+		if (ua?.course && isNumericCourseName(ua.course)) {
+			queueMissingNum(parseUnresolvedCourseLabel(ua.course).num);
+		}
+	}
+	if (gradesList) {
+		for (const g of gradesList) {
+			if (g?.num && isNumericCourseName(g.name)) {
+				queueMissingNum(g.num);
+			}
+		}
+	}
+
+	let moodleItems: CloudAssignment[] = [];
+	if (rawMoodleBody) {
+		moodleItems = parseMoodleIcal(rawMoodleBody, {
+			courses: coursesLookup,
+			finishedIds: data.moodle_cal_finished ?? [],
+			pinnedIds: data.pinned_assignments ?? [],
+			filterToggles: data.filter_toggles,
+			maxDescriptionLength: 500,
+		});
+	}
+
+	let csItems: CloudAssignment[] | null = null;
+	if (rawCsBody) {
+		const parsed = parseCsIcal(rawCsBody, {
+			finishedIds: data.cs_cal_finished ?? [],
+			pinnedIds: data.pinned_assignments ?? [],
+			courses: coursesLookup,
+		});
+		if (!parsed.ok) {
+			sources.cs = {ok: false, error: parsed.error, count: 0};
+		} else {
+			csItems = parsed.assignments;
+			for (const item of csItems) {
+				if (isNumericCourseName(item.course)) {
+					queueMissingNum(item.courseNum ?? parseUnresolvedCourseLabel(item.course).num);
+				}
+			}
+		}
+	}
+
+	let sapResolved: Record<string, string> = {};
+	if (missingLookupMap.size > 0) {
+		sapResolved = await resolveMissingCourseNamesViaSap(Array.from(missingLookupMap.values()));
+		if (Object.keys(sapResolved).length > 0) {
+			coursesLookup = buildCourseNameLookup(data.moodle_cal_courses, sapCachedNames, sapResolved, gradesList);
+		}
+	}
+
+	if (rawMoodleBody) {
+		for (const item of moodleItems) {
+			if (isNumericCourseName(item.course)) {
+				item.course = formatResolvedCourseName(item.course, item.courseNum, coursesLookup);
+			}
+		}
+		assignments.push(...moodleItems);
+		sources.moodle = {ok: true, error: null, count: moodleItems.length};
+	}
+
+	if (csItems !== null) {
+		for (const item of csItems) {
+			if (isNumericCourseName(item.course)) {
+				item.course = formatResolvedCourseName(item.course, item.courseNum, coursesLookup);
+			}
+		}
+		assignments.push(...csItems);
+		sources.cs = {ok: true, error: null, count: csItems.length};
+	}
+
 	try {
 		if (!webworkEnabled) {
 			sources.webwork = {ok: false, error: "disabled", count: 0};
@@ -415,7 +519,7 @@ async function gatherCloudPayload(): Promise<{
 				data.webwork_cal_events ?? {},
 				data.webwork_cal_courses ?? {},
 				data.pinned_assignments ?? [],
-				data.moodle_cal_courses ?? {}
+				coursesLookup
 			);
 			assignments.push(...webworkItems);
 			sources.webwork = {ok: true, error: null, count: webworkItems.length};
@@ -426,7 +530,7 @@ async function gatherCloudPayload(): Promise<{
 	}
 
 	try {
-		const uaItems = buildUserAgendaAssignments(data.user_agenda ?? {}, data.pinned_assignments ?? []);
+		const uaItems = buildUserAgendaAssignments(data.user_agenda ?? {}, data.pinned_assignments ?? [], coursesLookup);
 		assignments.push(...uaItems);
 		sources.ua = {ok: true, error: null, count: uaItems.length};
 	} catch (err) {
@@ -434,8 +538,25 @@ async function gatherCloudPayload(): Promise<{
 		sources.ua = {ok: false, error: classifyError(err), count: 0};
 	}
 
-	const courses = Object.entries(data.moodle_cal_courses ?? {})
-		.filter(([num, name]) => Boolean(num && name))
+	const coursesMapForSync = new Map<string, string>();
+	for (const [num, name] of Object.entries(data.moodle_cal_courses ?? {})) {
+		if (num && typeof name === "string" && name.trim() && !isNumericCourseName(name)) {
+			coursesMapForSync.set(num.trim(), name.trim());
+		}
+	}
+	for (const [num, name] of Object.entries(sapResolved)) {
+		if (num && name && !isNumericCourseName(name) && !coursesMapForSync.has(num)) {
+			coursesMapForSync.set(num, name);
+		}
+	}
+	for (const item of assignments) {
+		if (item.courseNum && !coursesMapForSync.has(item.courseNum)) {
+			const resolved = lookupCourseName(item.courseNum, coursesLookup);
+			if (resolved) coursesMapForSync.set(item.courseNum, resolved);
+		}
+	}
+	const courses = Array.from(coursesMapForSync.entries())
+		.slice(0, 500)
 		.map(([num, name]) => ({num, name}));
 
 	const result: {
@@ -449,8 +570,14 @@ async function gatherCloudPayload(): Promise<{
 		assignments,
 		courses,
 	};
-	if (Array.isArray(rawGrades.grades)) {
-		result.grades = rawGrades.grades as CalculatorCourse[];
+	if (gradesList) {
+		result.grades = gradesList.map((g) => {
+			if (isNumericCourseName(g.name)) {
+				const resolved = lookupCourseName(g.num, coursesLookup);
+				if (resolved) return {...g, name: resolved};
+			}
+			return g;
+		});
 	}
 	if (data.cloud_autonomous_moodle === false) {
 		result.feeds = {moodle: null};

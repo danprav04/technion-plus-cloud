@@ -1,3 +1,13 @@
+import {
+	buildCourseNameLookup,
+	extractCourseDigits,
+	formatResolvedCourseName,
+	isNumericCourseName,
+	lookupCourseName,
+	parseUnresolvedCourseLabel,
+	resolveCourseNamesFromSap,
+	type CourseNameLookupInput,
+} from "./courses";
 import {storeMoodleFeed, syncMoodleFromCloud} from "./feeds";
 import {
 	getNotificationPrefs,
@@ -236,18 +246,65 @@ async function handleSync(request: Request, env: Env, ctx: ExecutionContext): Pr
 	const rawBody = await readJsonBodyWithLimit(request);
 	const payload = validateSyncPayload(rawBody);
 
-	// Pre-read existing UIDs, max updated_at, and push eligibility atomically before sync writes
+	// Pre-read existing UIDs, max updated_at, course/grade names, and push eligibility atomically before sync writes
 	const preRead = await env.DB.batch([
 		env.DB.prepare("SELECT COALESCE(MAX(updated_at), 0) AS max_ts FROM assignments"),
 		env.DB.prepare("SELECT uid FROM assignments"),
 		env.DB.prepare("SELECT notify_new FROM notification_prefs WHERE id = 1"),
 		env.DB.prepare("SELECT COUNT(*) AS cnt FROM push_subscriptions"),
+		env.DB.prepare("SELECT num, name FROM courses"),
+		env.DB.prepare("SELECT num, name FROM grades"),
 	]);
 
 	const maxTs = Number((preRead[0].results?.[0] as {max_ts: number} | undefined)?.max_ts ?? 0);
 	const existingUids = new Set(((preRead[1].results ?? []) as Array<{uid: string}>).map((r) => r.uid));
 	const notifyNewEnabled = Boolean((preRead[2].results?.[0] as {notify_new: number} | undefined)?.notify_new ?? 1);
 	const pushSubCount = Number((preRead[3].results?.[0] as {cnt: number} | undefined)?.cnt ?? 0);
+	const existingCourseRows = (preRead[4].results ?? []) as CourseItem[];
+	const existingGradeCourseRows = (preRead[5].results ?? []) as CourseItem[];
+
+	const validPayloadCourses = payload.courses.filter((c) => c.num && c.name && !isNumericCourseName(c.name));
+	const effectiveGradeSources =
+		payload.grades !== undefined
+			? payload.grades.map((g) => ({num: g.num, name: g.name}))
+			: existingGradeCourseRows;
+	let coursesLookup = buildCourseNameLookup(validPayloadCourses, existingCourseRows, effectiveGradeSources);
+
+	const missingRequests = new Map<string, CourseNameLookupInput>();
+	const queueMissing = (num: string | null | undefined) => {
+		const digits = extractCourseDigits(num);
+		if (!digits || lookupCourseName(digits, coursesLookup) || missingRequests.has(digits)) return;
+		missingRequests.set(digits, {num: digits});
+	};
+	for (const item of payload.assignments) {
+		const parsed = parseUnresolvedCourseLabel(item.course);
+		if (!item.course || parsed.unresolved) {
+			queueMissing(item.courseNum ?? parsed.num);
+		}
+	}
+	if (payload.grades !== undefined) {
+		for (const g of payload.grades) {
+			if (isNumericCourseName(g.name)) queueMissing(g.num);
+		}
+	}
+
+	const newlyResolvedCourses: CourseItem[] = [];
+	if (missingRequests.size > 0) {
+		const sapResolved = await resolveCourseNamesFromSap(Array.from(missingRequests.values()));
+		if (Object.keys(sapResolved).length > 0) {
+			for (const [num, name] of Object.entries(sapResolved)) {
+				if (num && name && !isNumericCourseName(name)) {
+					newlyResolvedCourses.push({num, name});
+				}
+			}
+			coursesLookup = buildCourseNameLookup(
+				validPayloadCourses,
+				sapResolved,
+				existingCourseRows,
+				effectiveGradeSources
+			);
+		}
+	}
 
 	// Ensure syncedAt is strictly greater than any existing updated_at for fallback range deletes
 	const syncedAt = Math.max(Date.now(), maxTs + 1);
@@ -299,6 +356,15 @@ async function handleSync(request: Request, env: Env, ctx: ExecutionContext): Pr
 			// Sources with ok:false or absent leave existing rows untouched
 			continue;
 		}
+		const parsedLabel = parseUnresolvedCourseLabel(item.course);
+		const resolvedCourseNum = item.courseNum ?? parsedLabel.num;
+		const resolvedCourse =
+			!item.course || parsedLabel.unresolved
+				? formatResolvedCourseName(item.course, resolvedCourseNum, coursesLookup)
+				: item.course;
+		item.courseNum = resolvedCourseNum;
+		item.course = resolvedCourse;
+
 		syncedAssignmentsCount++;
 		uidsBySys.get(item.sys)!.push(item.uid);
 
@@ -347,8 +413,23 @@ async function handleSync(request: Request, env: Env, ctx: ExecutionContext): Pr
 		INSERT INTO courses (num, name, updated_at) VALUES (?, ?, ?)
 		ON CONFLICT(num) DO UPDATE SET name = excluded.name, updated_at = excluded.updated_at
 	`;
-	for (const course of payload.courses) {
-		stmts.push(env.DB.prepare(upsertCourseSql).bind(course.num, course.name, syncedAt));
+	const coursesToUpsert = new Map<string, string>();
+	for (const course of validPayloadCourses) {
+		coursesToUpsert.set(course.num, course.name);
+	}
+	for (const course of newlyResolvedCourses) {
+		if (!coursesToUpsert.has(course.num)) {
+			coursesToUpsert.set(course.num, course.name);
+		}
+	}
+	for (const course of existingCourseRows) {
+		if (isNumericCourseName(course.name) && !coursesToUpsert.has(course.num)) {
+			const resolved = lookupCourseName(course.num, coursesLookup);
+			if (resolved) coursesToUpsert.set(course.num, resolved);
+		}
+	}
+	for (const [num, name] of coursesToUpsert.entries()) {
+		stmts.push(env.DB.prepare(upsertCourseSql).bind(num, name, syncedAt));
 	}
 
 	if (payload.grades !== undefined) {
@@ -361,10 +442,13 @@ async function handleSync(request: Request, env: Env, ctx: ExecutionContext): Pr
 			const params: unknown[] = [];
 			for (let j = 0; j < chunk.length; j++) {
 				const g = chunk[j];
+				const gradeName = isNumericCourseName(g.name)
+					? (lookupCourseName(g.num, coursesLookup) ?? g.name)
+					: g.name;
 				params.push(
 					g.id,
 					g.num,
-					g.name,
+					gradeName,
 					g.points,
 					g.binary ? 1 : 0,
 					String(g.grade),
@@ -507,6 +591,113 @@ async function handleDashboard(env: Env): Promise<Response> {
 	> | undefined) ?? null;
 	const gradesCmdRow = (results[6].results?.[0] as RemoteCommandRow | undefined) ?? null;
 
+	// Heal any numeric-only or missing course names in assignments, courses, and grades via SAP OData
+	let coursesLookup = buildCourseNameLookup(
+		courseRows,
+		gradeRows.map((g) => ({num: g.num, name: g.name}))
+	);
+	const missingRequests = new Map<string, CourseNameLookupInput>();
+	const queueMissing = (num: string | null | undefined) => {
+		const digits = extractCourseDigits(num);
+		if (!digits || lookupCourseName(digits, coursesLookup) || missingRequests.has(digits)) return;
+		missingRequests.set(digits, {num: digits});
+	};
+	for (const row of assignmentRows) {
+		const parsed = parseUnresolvedCourseLabel(row.course);
+		if (!row.course || parsed.unresolved) {
+			queueMissing(row.course_num ?? parsed.num);
+		}
+	}
+	for (const c of courseRows) {
+		if (isNumericCourseName(c.name)) queueMissing(c.num);
+	}
+	for (const g of gradeRows) {
+		if (isNumericCourseName(g.name)) queueMissing(g.num);
+	}
+
+	const repairStmts: D1PreparedStatement[] = [];
+	const now = Date.now();
+	const upsertCourseSql = `
+		INSERT INTO courses (num, name, updated_at) VALUES (?, ?, ?)
+		ON CONFLICT(num) DO UPDATE SET name = excluded.name, updated_at = excluded.updated_at
+	`;
+	const existingCourseByNum = new Map(courseRows.map((c) => [c.num, c]));
+
+	if (missingRequests.size > 0) {
+		const sapResolved = await resolveCourseNamesFromSap(Array.from(missingRequests.values()));
+		if (Object.keys(sapResolved).length > 0) {
+			coursesLookup = buildCourseNameLookup(
+				courseRows,
+				sapResolved,
+				gradeRows.map((g) => ({num: g.num, name: g.name}))
+			);
+			for (const [num, name] of Object.entries(sapResolved)) {
+				if (!num || !name || isNumericCourseName(name)) continue;
+				const existingCourse = existingCourseByNum.get(num);
+				if (!existingCourse || existingCourse.name !== name) {
+					repairStmts.push(env.DB.prepare(upsertCourseSql).bind(num, name, now));
+					if (existingCourse) existingCourse.name = name;
+					else {
+						const added: CourseItem = {num, name};
+						courseRows.push(added);
+						existingCourseByNum.set(num, added);
+					}
+				}
+			}
+		}
+	}
+
+	const sanitizedCourses: CourseItem[] = [];
+	for (const c of courseRows) {
+		if (isNumericCourseName(c.name)) {
+			const resolved = lookupCourseName(c.num, coursesLookup);
+			if (resolved) {
+				repairStmts.push(env.DB.prepare(upsertCourseSql).bind(c.num, resolved, now));
+				sanitizedCourses.push({num: c.num, name: resolved});
+			}
+		} else {
+			sanitizedCourses.push(c);
+		}
+	}
+
+	for (const row of assignmentRows) {
+		const parsed = parseUnresolvedCourseLabel(row.course);
+		const nextNum = row.course_num ?? parsed.num;
+		const nextCourse =
+			!row.course || parsed.unresolved
+				? formatResolvedCourseName(row.course, nextNum, coursesLookup)
+				: row.course;
+		if (nextCourse !== row.course || nextNum !== row.course_num) {
+			row.course = nextCourse;
+			row.course_num = nextNum;
+			repairStmts.push(
+				env.DB.prepare("UPDATE assignments SET course = ?, course_num = ? WHERE uid = ?").bind(
+					nextCourse,
+					nextNum,
+					row.uid
+				)
+			);
+		}
+	}
+
+	for (const g of gradeRows) {
+		if (isNumericCourseName(g.name)) {
+			const resolved = lookupCourseName(g.num, coursesLookup);
+			if (resolved && resolved !== g.name) {
+				g.name = resolved;
+				repairStmts.push(env.DB.prepare("UPDATE grades SET name = ? WHERE id = ?").bind(resolved, g.id));
+			}
+		}
+	}
+
+	if (repairStmts.length > 0) {
+		try {
+			await env.DB.batch(repairStmts);
+		} catch (err) {
+			console.error("Failed persisting repaired course names:", err);
+		}
+	}
+
 	const hasEncryptionKey = Boolean(env.FEED_ENCRYPTION_KEY?.trim());
 	const cloudSync = {
 		moodleConfigured: Boolean(feedRow && feedRow.enabled && hasEncryptionKey),
@@ -520,7 +711,7 @@ async function handleDashboard(env: Env): Promise<Response> {
 		ok: true,
 		serverTime: Date.now(),
 		assignments: assignmentRows.map(mapAssignmentRow),
-		courses: courseRows,
+		courses: sanitizedCourses.sort((a, b) => a.num.localeCompare(b.num)),
 		grades: gradeRows.map(mapGradeRow),
 		lastSync: syncLogRow
 			? {
@@ -624,6 +815,25 @@ async function handleAssignmentAction(request: Request, env: Env): Promise<Respo
 	if (!updatedRow) {
 		await env.DB.prepare("DELETE FROM pending_actions WHERE uid = ? AND kind = ?").bind(uid, kind).run();
 		return errorResponse("assignment not found", 404);
+	}
+
+	if (!updatedRow.course || isNumericCourseName(updatedRow.course)) {
+		const parsed = parseUnresolvedCourseLabel(updatedRow.course);
+		const targetNum = updatedRow.course_num ?? parsed.num;
+		if (targetNum) {
+			const [cRes, gRes] = await env.DB.batch([
+				env.DB.prepare("SELECT num, name FROM courses"),
+				env.DB.prepare("SELECT num, name FROM grades"),
+			]);
+			const lookup = buildCourseNameLookup(
+				(cRes.results ?? []) as CourseItem[],
+				(gRes.results ?? []) as CourseItem[]
+			);
+			const resolved = formatResolvedCourseName(updatedRow.course, targetNum, lookup);
+			if (resolved && resolved !== updatedRow.course) {
+				updatedRow.course = resolved;
+			}
+		}
 	}
 
 	return jsonResponse({

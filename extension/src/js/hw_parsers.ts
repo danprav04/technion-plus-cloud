@@ -1,3 +1,13 @@
+import {
+	buildCourseNameLookup,
+	extractCourseDigits,
+	formatResolvedCourseName,
+	isNumericCourseName,
+	parseMoodleCategory,
+	parseUnresolvedCourseLabel,
+	type CourseNameLookupInput,
+} from "./course_names.js";
+
 export type MoodleFilterToggles = {
 	appeals: boolean;
 	zooms: boolean;
@@ -6,7 +16,7 @@ export type MoodleFilterToggles = {
 };
 
 export type ParseMoodleIcalOptions = {
-	courses: {[key: string]: string};
+	courses: {[key: string]: string} | Map<string, string>;
 	finishedIds: number[];
 	pinnedIds: number[];
 	filterToggles: MoodleFilterToggles;
@@ -17,6 +27,7 @@ export type ParseMoodleIcalOptions = {
 export type ParseCsIcalOptions = {
 	finishedIds: number[];
 	pinnedIds: number[];
+	courses?: {[key: string]: string} | Map<string, string>;
 	nowMs?: number;
 };
 
@@ -24,12 +35,6 @@ export type ParseCsIcalResult = {ok: true; assignments: CloudAssignment[]} | {ok
 
 const ONE_DAY_MS = 864e5;
 const THIRTY_DAYS_MS = 2592e6;
-
-const MOODLE_SEMESTERS: Record<string, string> = {
-	"200": "חורף",
-	"201": "אביב",
-	"202": "קיץ",
-};
 
 /** Unfold RFC 5545 folded iCal lines. */
 export function unfoldIcal(rawIcal: string): string {
@@ -39,6 +44,31 @@ export function unfoldIcal(rawIcal: string): string {
 /** Unescape RFC 5545 text escapes (\, \; \\ \n). */
 function unescapeIcalText(value: string): string {
 	return value.replace(/\\n/gi, " ").replace(/\\,/g, ",").replace(/\\;/g, ";").replace(/\\\\/g, "\\");
+}
+
+/**
+ * Extract unique `{num, peryr, perid}` course descriptors from Moodle iCal `CATEGORIES:` lines
+ * for pre-resolving missing course names via SAP OData.
+ */
+export function extractMoodleCategoryLookups(rawIcal: string): CourseNameLookupInput[] {
+	const unfolded = unfoldIcal(rawIcal);
+	const events = unfolded.split("BEGIN:VEVENT");
+	const byNum = new Map<string, CourseNameLookupInput>();
+
+	for (let i = 1; i < events.length; i++) {
+		const categoriesPart = events[i].split("CATEGORIES:")[1];
+		if (!categoriesPart) continue;
+		const parsed = parseMoodleCategory(categoriesPart.split("\n")[0]);
+		if (parsed.courseNum && !byNum.has(parsed.courseNum)) {
+			byNum.set(parsed.courseNum, {
+				num: parsed.courseNum,
+				peryr: parsed.peryr,
+				perid: parsed.perid,
+			});
+		}
+	}
+
+	return Array.from(byNum.values());
 }
 
 /**
@@ -55,6 +85,7 @@ export function parseMoodleIcal(rawIcal: string, options: ParseMoodleIcalOptions
 	const maxDescriptionLength = options.maxDescriptionLength ?? 500;
 	const finishedSet = new Set(options.finishedIds);
 	const pinnedSet = new Set(options.pinnedIds);
+	const coursesLookup = buildCourseNameLookup(options.courses);
 	const assignments: CloudAssignment[] = [];
 
 	for (let i = 1; i < events.length; i++) {
@@ -104,17 +135,14 @@ export function parseMoodleIcal(rawIcal: string, options: ParseMoodleIcalOptions
 		const dueMs = new Date(eventDateAndTimeStr).getTime();
 		if (Number.isNaN(dueMs) || dueMs < nowMs - ONE_DAY_MS) continue;
 
-		const courseInfo = categoriesPart.split("\n")[0].trim().split(".");
-		const rawCourseNum = courseInfo[0]?.replace(/[^0-9]/i, "").trim() ?? "";
-		const semesterNum = (courseInfo[2] ?? courseInfo[1])?.replace(/[^0-9]/i, "").trim() ?? "";
-		const semesterLabel = semesterNum in MOODLE_SEMESTERS ? ` - ${MOODLE_SEMESTERS[semesterNum]}` : "";
-		const courseName =
-			Object.hasOwn(options.courses, rawCourseNum) && semesterLabel
-				? options.courses[rawCourseNum] + semesterLabel
-				: /^\d+$/.test(rawCourseNum)
-					? rawCourseNum + semesterLabel
-					: courseInfo.toString();
-		const courseNum = /^\d+$/.test(rawCourseNum) ? rawCourseNum : null;
+		const catInfo = parseMoodleCategory(categoriesPart.split("\n")[0]);
+		const courseNum = catInfo.courseNum;
+		const courseName = formatResolvedCourseName(
+			catInfo.courseNum ? null : catInfo.rawText,
+			courseNum,
+			coursesLookup,
+			catInfo.semester
+		);
 
 		const descPart = block.split("DESCRIPTION:")[1];
 		let description = "";
@@ -134,7 +162,7 @@ export function parseMoodleIcal(rawIcal: string, options: ParseMoodleIcalOptions
 			eventId,
 			title,
 			description,
-			course: courseName || null,
+			course: courseName,
 			courseNum,
 			dueAt: dueMs,
 			done: finishedSet.has(eventId),
@@ -158,12 +186,13 @@ export function parseCsIcal(rawIcal: string, options: ParseCsIcalOptions): Parse
 	const currentTime = options.nowMs ?? Date.now();
 	const finishedSet = new Set(options.finishedIds);
 	const pinnedSet = new Set(options.pinnedIds);
+	const coursesLookup = buildCourseNameLookup(options.courses);
 	const regexPatterns = {
 		summary: /SUMMARY;LANGUAGE=en-US:(.+)/,
 		banned: /Exam|moed| - Late|הרצא|תרגול|סדנה/,
 		uid: /UID:[0-9.]+P?HW([0-9]+)/,
 		time: /(?<Y>\d{4})(?<M>\d{2})(?<D>\d{2})(T(?<TH>\d{2})(?<TM>\d{2}))?/,
-		description: /DESCRIPTION;LANGUAGE=en-US:([^,]+)/,
+		description: /DESCRIPTION;LANGUAGE=en-US:([^,\r\n]+)/,
 		url: /URL:(.+)/,
 	};
 
@@ -204,9 +233,12 @@ export function parseCsIcal(rawIcal: string, options: ParseCsIcalOptions): Parse
 		const parenClose = parenOpen >= 0 ? summary.indexOf(")", parenOpen + 1) : -1;
 		const courseNumRaw =
 			parenOpen >= 0 && parenClose > parenOpen ? summary.slice(parenOpen + 1, parenClose).trim() : "";
-		const courseNum = courseNumRaw || null;
+		const courseNum = extractCourseDigits(courseNumRaw) ?? (courseNumRaw || null);
 		const descCourseName = (section.match(regexPatterns.description)?.[1] ?? "").trim();
-		const course = descCourseName || courseNum || null;
+		const course =
+			descCourseName && !isNumericCourseName(descCourseName)
+				? descCourseName
+				: formatResolvedCourseName(descCourseName || courseNum, courseNum, coursesLookup);
 		const eventURL = (section.match(regexPatterns.url)?.[1] ?? "").trim() || "https://www.technion.ac.il";
 
 		assignments.push({
@@ -232,18 +264,19 @@ export function buildWebworkAssignments(
 	events: {[key: string]: WebWorkAssignment},
 	courses: {[key: string]: WebWorkCourse},
 	pinnedIds: number[],
-	moodleCourses: {[key: string]: string} = {}
+	moodleCourses: {[key: string]: string} | Map<string, string> = {}
 ): CloudAssignment[] {
-	const courseMap: {[key: string]: string} = {};
+	const courseByLti: {[key: string]: WebWorkCourse} = {};
 	for (const course of Object.values(courses)) {
-		if (course?.lti) courseMap[course.lti] = course.name;
+		if (course?.lti) courseByLti[course.lti] = course;
 	}
 
+	const coursesLookup = buildCourseNameLookup(moodleCourses);
 	const nameToCourseNum = new Map<string, string | null>();
-	for (const [num, name] of Object.entries(moodleCourses)) {
+	for (const [num, name] of coursesLookup.entries()) {
 		const trimmed = name.trim();
 		if (!nameToCourseNum.has(trimmed)) nameToCourseNum.set(trimmed, num);
-		else nameToCourseNum.set(trimmed, null);
+		else if (nameToCourseNum.get(trimmed) !== num) nameToCourseNum.set(trimmed, null);
 	}
 
 	const pinnedSet = new Set(pinnedIds);
@@ -255,8 +288,14 @@ export function buildWebworkAssignments(
 
 		const zeroIdx = idStr.indexOf("000");
 		const courseLti = zeroIdx > 0 ? idStr.slice(0, zeroIdx) : "";
-		const courseName = courseLti ? (courseMap[courseLti] ?? null) : null;
-		const courseNum = courseName ? (nameToCourseNum.get(courseName.trim()) ?? null) : null;
+		const wwCourse = courseLti ? courseByLti[courseLti] : undefined;
+		const rawCourseName = wwCourse?.name ?? null;
+		const parsedLabel = parseUnresolvedCourseLabel(rawCourseName);
+		const courseNum =
+			wwCourse?.num ??
+			parsedLabel.num ??
+			(rawCourseName ? (nameToCourseNum.get(rawCourseName.trim()) ?? null) : null);
+		const courseName = formatResolvedCourseName(rawCourseName, courseNum, coursesLookup, parsedLabel.semester);
 		const url = courseLti ? `https://moodle26.technion.ac.il/mod/lti/launch.php?id=${courseLti}` : null;
 		const dueAt = typeof item.ts === "number" && Number.isFinite(item.ts) && item.ts > 0 ? item.ts : null;
 
@@ -281,9 +320,11 @@ export function buildWebworkAssignments(
 /** Build normalized cloud assignments from user-added organizer agenda entries. */
 export function buildUserAgendaAssignments(
 	userAgenda: {[key: string]: HWAssignment},
-	pinnedIds: number[]
+	pinnedIds: number[],
+	courses: {[key: string]: string} | Map<string, string> = {}
 ): CloudAssignment[] {
 	const pinnedSet = new Set(pinnedIds);
+	const coursesLookup = buildCourseNameLookup(courses);
 	const assignments: CloudAssignment[] = [];
 
 	for (const [idStr, item] of Object.entries(userAgenda)) {
@@ -299,6 +340,11 @@ export function buildUserAgendaAssignments(
 		let description = (item.description ?? "").trim();
 		if (description.length > 500) description = `${description.slice(0, 497)}...`;
 		const pinned = typeof item.pinned === "boolean" ? item.pinned : pinnedSet.has(eventId);
+		const parsedLabel = parseUnresolvedCourseLabel(item.course);
+		const courseNum = parsedLabel.num;
+		const course = item.course
+			? formatResolvedCourseName(item.course, courseNum, coursesLookup, parsedLabel.semester)
+			: null;
 
 		assignments.push({
 			uid: `ua:${eventId}`,
@@ -306,8 +352,8 @@ export function buildUserAgendaAssignments(
 			eventId,
 			title: item.name ?? "",
 			description,
-			course: item.course ?? null,
-			courseNum: null,
+			course,
+			courseNum,
 			dueAt,
 			done: Boolean(item.done),
 			pinned,

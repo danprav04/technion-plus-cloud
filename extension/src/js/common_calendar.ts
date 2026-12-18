@@ -52,7 +52,11 @@ export class CommonCalendar {
 			const newAssigment = template.querySelector(".list_item") as HTMLDivElement;
 			if (assignmentData.newEh) newAssigment.classList.add("starred");
 			newAssigment.querySelector(".assignment_name")!.textContent = assignmentData.name;
-			newAssigment.querySelector(".course_name")!.textContent += `קורס: ${assignmentData.course}`;
+			const courseEl = newAssigment.querySelector(".course_name") as HTMLElement | null;
+			if (courseEl) {
+				if (assignmentData.course) courseEl.textContent += `קורס: ${assignmentData.course}`;
+				else courseEl.remove();
+			}
 			newAssigment.querySelector(".assignment_description")!.textContent = assignmentData.description;
 
 			if (assignmentData.name.includes("נפתח:"))

@@ -1,5 +1,13 @@
 import {CommonPopup} from "./common_popup.js";
 import {CommonCalendar} from "./common_calendar.js";
+import {
+	buildCourseNameLookup,
+	extractCourseDigits,
+	formatResolvedCourseName,
+	isNumericCourseName,
+	lookupCourseName,
+	resolveMissingCourseNamesViaSap,
+} from "./course_names.js";
 
 const popup = new CommonPopup("מטלות קרובות - וובוורק", ["calendar"], document.title);
 const calendar = new CommonCalendar(popup, "webwork", document.title);
@@ -11,10 +19,46 @@ await calendar.progress(async () => {
 		webwork_cal_courses: {},
 		webwork_cal_update: 0,
 		pinned_assignments: [],
+		moodle_cal_courses: {},
+		sap_course_names_cache: {},
+		grades: [],
 	});
 
+	const sapCachedNames: Record<string, string> = {};
+	for (const [k, v] of Object.entries(storageData.sap_course_names_cache ?? {})) {
+		if (v?.name && !isNumericCourseName(v.name)) sapCachedNames[k] = v.name;
+	}
+	let coursesLookup = buildCourseNameLookup(storageData.moodle_cal_courses, sapCachedNames, storageData.grades);
+
+	const courseByLti: {[key: string]: WebWorkCourse} = {};
+	const missingNums = new Set<string>();
+	for (const course of Object.values(storageData.webwork_cal_courses)) {
+		if (!course?.lti) continue;
+		courseByLti[course.lti] = course;
+		if (isNumericCourseName(course.name)) {
+			const cnum = course.num ?? extractCourseDigits(course.name);
+			if (cnum && !lookupCourseName(cnum, coursesLookup)) missingNums.add(cnum);
+		}
+	}
+
+	if (missingNums.size > 0) {
+		const sapResolved = await resolveMissingCourseNamesViaSap(Array.from(missingNums, (num) => ({num})));
+		if (Object.keys(sapResolved).length > 0) {
+			coursesLookup = buildCourseNameLookup(
+				storageData.moodle_cal_courses,
+				sapCachedNames,
+				sapResolved,
+				storageData.grades
+			);
+		}
+	}
+
 	const courseMap: {[key: string]: string} = {};
-	for (const course of Object.values(storageData.webwork_cal_courses)) courseMap[course.lti] = course.name;
+	for (const [lti, course] of Object.entries(courseByLti)) {
+		const cnum = course.num ?? extractCourseDigits(course.name);
+		const resolved = formatResolvedCourseName(course.name, cnum, coursesLookup);
+		if (resolved) courseMap[lti] = resolved;
+	}
 
 	const date = new Date(storageData.webwork_cal_update);
 	document.getElementById("last_check")!.style.display = "block";
@@ -45,7 +89,7 @@ await calendar.progress(async () => {
 		const assignmentObject: HWAssignment = {
 			name: assignment[1].h,
 			description: "",
-			course: courseMap[courseLTI],
+			course: courseMap[courseLTI] ?? "",
 			finalDate: assignment[1].due,
 			newEh: !assignment[1].seen,
 			goToFunc: () => window.open(eventURL, "_blank"),
