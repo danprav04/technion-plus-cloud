@@ -44,6 +44,19 @@
       ]
     },
     {
+      "name": "לוח שנה",
+      "short_name": "לוח שנה",
+      "description": "צפייה במטלות בתצוגת חודש ושבוע",
+      "url": "/?view=calendar",
+      "icons": [
+        {
+          "src": "/icons/icon-192.png",
+          "sizes": "192x192",
+          "type": "image/png"
+        }
+      ]
+    },
+    {
       "name": "ציונים",
       "short_name": "ציונים",
       "description": "ממוצע אקדמי ופירוט ציונים לפי סמסטר",

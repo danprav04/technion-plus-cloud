@@ -27,13 +27,25 @@ import {
 	urlBase64ToUint8Array,
 } from "./api.js";
 import {
+	addDaysToKey,
+	getCalendarFilteredAssignments,
+	jumpCalendarToToday,
+	renderCalendarShell,
+	renderCalendarView,
+	setCalendarDateFocus,
+	setCalendarMode,
+	stepCalendarPeriod,
+} from "./calendar.js";
+import {
+	buildCoursesLookup,
+	getCourseDisplay,
 	renderAssignmentsContent,
 	renderAssignmentsShell,
 	renderGradesView,
 	renderStatusView,
 } from "./ui.js";
 
-const VALID_VIEWS = new Set(["assignments", "grades", "status"]);
+const VALID_VIEWS = new Set(["assignments", "calendar", "grades", "status"]);
 
 const state = {
 	view: "assignments",
@@ -41,6 +53,16 @@ const state = {
 	sysFilter: "all",
 	courseFilter: "",
 	searchQuery: "",
+	calMode: "month", // "month" | "week"
+	calCursorYear: null,
+	calCursorMonth: null,
+	calSelectedDateKey: null,
+	calStatusFilter: "all", // "all" | "open" | "pinned"
+	calSysFilter: "all",
+	calCourseFilter: "",
+	calSearchQuery: "",
+	calHighlightUid: null,
+	calUndatedOpen: false,
 	gradesScope: "all", // "all" | "selected"
 	selectedCourseOverrides: new Map(),
 	expandedUids: new Set(),
@@ -87,6 +109,7 @@ function ensureSessionCookieOnce(token) {
 
 const VIEW_TITLES = {
 	assignments: "מטלות",
+	calendar: "לוח שנה",
 	grades: "ציונים",
 	status: "סטטוס והגדרות",
 };
@@ -236,6 +259,8 @@ function renderCurrentView() {
 	updateBannersAndChrome();
 	if (state.view === "assignments") {
 		renderAssignmentsContent(state);
+	} else if (state.view === "calendar") {
+		renderCalendarView(state);
 	} else if (state.view === "grades") {
 		renderGradesView(document.getElementById("view-grades"), state);
 	} else if (state.view === "status") {
@@ -395,8 +420,8 @@ async function applyOptimisticAction(uid, action, {allowUndoToast = true} = {}) 
 	}
 }
 
-function setupSwipeGestures() {
-	const viewEl = document.getElementById("view-assignments");
+function setupSwipeGestures(viewEl) {
+	if (!viewEl) return;
 	let activeCard = null;
 	let activeWrap = null;
 	let bgEl = null;
@@ -558,15 +583,16 @@ function fuzzyScore(text, query) {
 function buildCommandResults(query) {
 	const actions = [
 		{type: "nav", view: "assignments", title: "עבור למטלות", sub: "תצוגת לוח זמנים"},
+		{type: "nav", view: "calendar", title: "עבור ללוח שנה", sub: "תצוגת חודש ושבוע"},
 		{type: "nav", view: "grades", title: "עבור לציונים", sub: "ממוצע אקדמי וגרף"},
 		{type: "nav", view: "status", title: "עבור לסטטוס והגדרות", sub: "סנכרון וערכת נושא"},
 		{type: "refresh", title: "רענן נתונים מהענן", sub: "סנכרון מיידי"},
 		{type: "theme", title: "החלף ערכת נושא (כהה / בהיר)", sub: "עיצוב"},
 	];
 
-	const coursesMap = new Map((state.data?.courses ?? []).map((c) => [c.num, c.name]));
+	const coursesMap = buildCoursesLookup(state.data?.courses ?? [], state.data?.grades ?? []);
 	const assignmentItems = (state.data?.assignments ?? []).map((a) => {
-		const cName = a.course || (a.courseNum ? coursesMap.get(a.courseNum) : "") || "";
+		const cName = getCourseDisplay(a, coursesMap);
 		return {
 			type: "assignment",
 			uid: a.uid,
@@ -1190,6 +1216,23 @@ async function handleQrImageFile(file) {
 	}
 }
 
+function handleAssignmentCardAction(actionEl) {
+	const uid = actionEl.dataset.uid;
+	const action = actionEl.dataset.action;
+	const item = state.data?.assignments?.find((a) => a.uid === uid);
+	if (!item) return;
+
+	if (action === "toggle-done") {
+		applyOptimisticAction(uid, item.done ? "undone" : "done");
+	} else if (action === "toggle-pin") {
+		applyOptimisticAction(uid, item.pinned ? "unpin" : "pin");
+	} else if (action === "toggle-expand") {
+		if (state.expandedUids.has(uid)) state.expandedUids.delete(uid);
+		else state.expandedUids.add(uid);
+		renderCurrentView();
+	}
+}
+
 function bindEvents() {
 	// Login form
 	const tokenInput = document.getElementById("token-input");
@@ -1285,20 +1328,7 @@ function bindEvents() {
 		}
 		const actionEl = e.target.closest("[data-action]");
 		if (actionEl) {
-			const uid = actionEl.dataset.uid;
-			const action = actionEl.dataset.action;
-			const item = state.data?.assignments?.find((a) => a.uid === uid);
-			if (!item) return;
-
-			if (action === "toggle-done") {
-				applyOptimisticAction(uid, item.done ? "undone" : "done");
-			} else if (action === "toggle-pin") {
-				applyOptimisticAction(uid, item.pinned ? "unpin" : "pin");
-			} else if (action === "toggle-expand") {
-				if (state.expandedUids.has(uid)) state.expandedUids.delete(uid);
-				else state.expandedUids.add(uid);
-				renderAssignmentsContent(state);
-			}
+			handleAssignmentCardAction(actionEl);
 		}
 	});
 
@@ -1315,6 +1345,155 @@ function bindEvents() {
 			renderAssignmentsContent(state);
 		}
 	});
+
+	// Calendar view events
+	const calView = document.getElementById("view-calendar");
+	const focusCalendarUid = (uid, dateKey) => {
+		if (dateKey) setCalendarDateFocus(state, dateKey);
+		state.calHighlightUid = uid;
+		state.expandedUids.add(uid);
+		renderCalendarView(state);
+		requestAnimationFrame(() => {
+			const card = calView.querySelector(`.assignment-card[data-uid="${CSS.escape(uid)}"], .cal-week-card[data-uid="${CSS.escape(uid)}"]`);
+			card?.scrollIntoView({behavior: "smooth", block: "nearest"});
+			setTimeout(() => {
+				if (state.calHighlightUid === uid) {
+					state.calHighlightUid = null;
+					card?.classList.remove("is-highlight");
+				}
+			}, 1800);
+		});
+	};
+
+	calView.addEventListener("click", (e) => {
+		if (e.target.closest("#cal-prev-btn")) {
+			stepCalendarPeriod(state, -1, getCalendarFilteredAssignments(state));
+			state.calHighlightUid = null;
+			renderCalendarView(state);
+			return;
+		}
+		if (e.target.closest("#cal-next-btn")) {
+			stepCalendarPeriod(state, 1, getCalendarFilteredAssignments(state));
+			state.calHighlightUid = null;
+			renderCalendarView(state);
+			return;
+		}
+		if (e.target.closest("#cal-today-btn")) {
+			jumpCalendarToToday(state);
+			state.calHighlightUid = null;
+			renderCalendarView(state);
+			return;
+		}
+		const modeBtn = e.target.closest("[data-cal-mode]");
+		if (modeBtn) {
+			setCalendarMode(state, modeBtn.dataset.calMode);
+			state.calHighlightUid = null;
+			renderCalendarView(state);
+			return;
+		}
+		const statusBtn = e.target.closest("[data-cal-status]");
+		if (statusBtn) {
+			state.calStatusFilter = statusBtn.dataset.calStatus;
+			renderCalendarView(state);
+			return;
+		}
+		const chipBtn = e.target.closest("[data-cal-sys]");
+		if (chipBtn) {
+			state.calSysFilter = chipBtn.dataset.calSys;
+			renderCalendarView(state);
+			return;
+		}
+		if (e.target.closest("#cal-search-clear")) {
+			state.calSearchQuery = "";
+			renderCalendarView(state);
+			document.getElementById("cal-search")?.focus();
+			return;
+		}
+		if (e.target.closest("#cal-reset-filters-btn")) {
+			state.calStatusFilter = "all";
+			state.calSysFilter = "all";
+			state.calCourseFilter = "";
+			state.calSearchQuery = "";
+			renderCalendarView(state);
+			return;
+		}
+		const stepDayBtn = e.target.closest("[data-cal-step-day]");
+		if (stepDayBtn) {
+			const delta = Number(stepDayBtn.dataset.calStepDay);
+			const nextKey = addDaysToKey(state.calSelectedDateKey, delta);
+			if (nextKey) {
+				setCalendarDateFocus(state, nextKey);
+				state.calHighlightUid = null;
+				renderCalendarView(state);
+			}
+			return;
+		}
+		const jumpBtn = e.target.closest("[data-cal-jump-date]");
+		if (jumpBtn) {
+			setCalendarDateFocus(state, jumpBtn.dataset.calJumpDate);
+			state.calHighlightUid = null;
+			renderCalendarView(state);
+			if (window.innerWidth <= 1040) {
+				requestAnimationFrame(() => {
+					calView.querySelector(".cal-day-panel")?.scrollIntoView({behavior: "smooth", block: "nearest"});
+				});
+			}
+			return;
+		}
+		const actionEl = e.target.closest("[data-action]");
+		if (actionEl) {
+			handleAssignmentCardAction(actionEl);
+			return;
+		}
+		if (e.target.closest("a[href]")) {
+			return;
+		}
+		const pillEl = e.target.closest("[data-cal-uid]");
+		if (pillEl) {
+			focusCalendarUid(pillEl.dataset.calUid, pillEl.dataset.calDate);
+			return;
+		}
+		const dateEl = e.target.closest("[data-cal-date]");
+		if (dateEl) {
+			setCalendarDateFocus(state, dateEl.dataset.calDate);
+			state.calHighlightUid = null;
+			renderCalendarView(state);
+		}
+	});
+
+	calView.addEventListener("keydown", (e) => {
+		if (e.key !== "Enter" && e.key !== " ") return;
+		const dateCell = e.target.closest?.(".cal-day-cell[data-cal-date]");
+		if (!dateCell || e.target !== dateCell) return;
+		e.preventDefault();
+		setCalendarDateFocus(state, dateCell.dataset.calDate);
+		state.calHighlightUid = null;
+		renderCalendarView(state);
+	});
+
+	calView.addEventListener("input", (e) => {
+		if (e.target.id === "cal-search") {
+			state.calSearchQuery = e.target.value;
+			renderCalendarView(state);
+		}
+	});
+
+	calView.addEventListener("change", (e) => {
+		if (e.target.id === "cal-course-filter") {
+			state.calCourseFilter = e.target.value;
+			renderCalendarView(state);
+		}
+	});
+
+	calView.addEventListener(
+		"toggle",
+		(e) => {
+			if (e.target?.classList?.contains("cal-undated-details")) {
+				state.calUndatedOpen = e.target.open;
+			}
+		},
+		true
+	);
 
 	// Grades view events
 	const gradesView = document.getElementById("view-grades");
@@ -1396,6 +1575,8 @@ function bindEvents() {
 			state.pushFeedback = null;
 			state.selectedCourseOverrides.clear();
 			state.expandedUids.clear();
+			state.calHighlightUid = null;
+			state.calUndatedOpen = false;
 			showLoginView();
 		}
 	});
@@ -1486,8 +1667,12 @@ function bindEvents() {
 		) {
 			if (hasActiveAuth()) {
 				e.preventDefault();
-				if (state.view !== "assignments") setActiveView("assignments");
-				document.getElementById("assignments-search")?.focus();
+				if (state.view === "calendar") {
+					document.getElementById("cal-search")?.focus();
+				} else {
+					if (state.view !== "assignments") setActiveView("assignments");
+					document.getElementById("assignments-search")?.focus();
+				}
 			}
 		}
 	});
@@ -1559,8 +1744,10 @@ async function init() {
 	applyTheme();
 	hydrateStaticIcons();
 	renderAssignmentsShell(document.getElementById("view-assignments"));
+	renderCalendarShell(document.getElementById("view-calendar"));
 	bindEvents();
-	setupSwipeGestures();
+	setupSwipeGestures(document.getElementById("view-assignments"));
+	setupSwipeGestures(document.getElementById("view-calendar"));
 	setupPullToRefresh();
 	registerServiceWorker();
 

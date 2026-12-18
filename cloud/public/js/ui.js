@@ -4,6 +4,7 @@ import {
 	formatCountdown,
 	formatFullDateTime,
 	formatRelativeTime,
+	formatShortTime,
 	getThemePref,
 	ICONS,
 	isSafeHttpUrl,
@@ -34,7 +35,7 @@ export function renderSkeletonView(container) {
 	`;
 }
 
-function getBucketInfo(dueAt, now = Date.now()) {
+export function getBucketInfo(dueAt, now = Date.now()) {
 	if (dueAt === null || dueAt === undefined) {
 		return {key: "none", label: "ללא תאריך", urgency: ""};
 	}
@@ -62,13 +63,210 @@ function getBucketInfo(dueAt, now = Date.now()) {
 	return {key: "later", label: "בהמשך", urgency};
 }
 
-function getCourseDisplay(assignment, coursesMap) {
-	if (assignment.course) return assignment.course;
-	if (assignment.courseNum && coursesMap.has(assignment.courseNum)) {
-		return coursesMap.get(assignment.courseNum);
+const SEMESTER_MAP = {
+	200: "חורף",
+	201: "אביב",
+	202: "קיץ",
+};
+
+function getCourseNumCandidates(rawNum) {
+	const trimmed = String(rawNum ?? "").trim();
+	if (!trimmed) return [];
+	const seen = new Set();
+	const add = (v) => {
+		if (v) seen.add(v);
+	};
+	add(trimmed);
+	const m = /^(?:SM)?(\d{5,8})$/i.exec(trimmed);
+	const digits = m ? m[1] : null;
+	if (!digits) return Array.from(seen);
+
+	add(digits);
+	if (digits.length === 8) {
+		if (digits[0] === "0" && digits[4] === "0") {
+			const legacy6 = digits.slice(1, 4) + digits.slice(5, 8);
+			add(legacy6);
+			add(legacy6.replace(/^0+/, ""));
+		}
+		add(digits.replace(/^0+/, ""));
+	} else if (digits.length === 7) {
+		const p8 = digits.padStart(8, "0");
+		add(p8);
+		if (p8[0] === "0" && p8[4] === "0") {
+			const legacy6 = p8.slice(1, 4) + p8.slice(5, 8);
+			add(legacy6);
+			add(legacy6.replace(/^0+/, ""));
+		}
+		add(digits.replace(/^0+/, ""));
+	} else if (digits.length === 6) {
+		add(`0${digits.slice(0, 3)}0${digits.slice(3, 6)}`);
+		add(digits.padStart(8, "0"));
+		add(digits.replace(/^0+/, ""));
+	} else if (digits.length === 5) {
+		const p6 = digits.padStart(6, "0");
+		add(p6);
+		add(`0${p6.slice(0, 3)}0${p6.slice(3, 6)}`);
+		add(digits.padStart(8, "0"));
 	}
-	if (assignment.courseNum) return assignment.courseNum;
+	return Array.from(seen);
+}
+
+function normalizeSemesterToken(tok) {
+	const s = String(tok ?? "").trim();
+	if (s === "חורף" || s === "אביב" || s === "קיץ") return s;
+	if (Object.hasOwn(SEMESTER_MAP, s)) return SEMESTER_MAP[s];
+	return null;
+}
+
+export function parseUnresolvedCourseLabel(raw) {
+	const trimmed = String(raw ?? "").trim();
+	if (!trimmed) return {unresolved: true, num: null, semester: null};
+
+	const catMatch =
+		/^\s*(?:SM)?(\d{5,8})(?:\s*[.,\-–/]\s*(?:20\d{2}|19\d{2}))?(?:\s*[.,\-–/]\s*(200|201|202))?\s*$/i.exec(
+			trimmed
+		);
+	if (catMatch) {
+		return {
+			unresolved: true,
+			num: catMatch[1],
+			semester: normalizeSemesterToken(catMatch[2]),
+		};
+	}
+
+	const semMatch = /(?:^|[\s\-–.,(/])(חורף|אביב|קיץ)(?=$|[\s\-–.,)/])/.exec(trimmed);
+	const codeSemMatch = /(?:^|[\s\-–.,(/])(200|201|202)(?=$|[\s\-–.,)/])/.exec(trimmed);
+	const semester = normalizeSemesterToken(semMatch?.[1] ?? codeSemMatch?.[1]);
+
+	const numMatch = /(?:^|[\s\-–.,(/])(?:SM)?(\d{5,8})(?=$|[\s\-–.,)/])/i.exec(trimmed);
+	if (!numMatch) return {unresolved: false, num: null, semester};
+
+	const remainder = trimmed
+		.replace(/(?:^|[\s\-–.,(/])(?:חורף|אביב|קיץ)(?=$|[\s\-–.,)/])/g, " ")
+		.replace(/(?:^|[\s\-–.,(/])(?:SM)?\d{5,8}(?=$|[\s\-–.,)/])/gi, " ")
+		.replace(/(?:^|[\s\-–.,(/])(?:20\d{2}|19\d{2}|200|201|202)(?=$|[\s\-–.,)/])/g, " ")
+		.replace(/[\s\-–.,()/]+/g, "")
+		.trim();
+
+	if (remainder.length === 0) {
+		return {unresolved: true, num: numMatch[1], semester};
+	}
+	return {unresolved: false, num: numMatch[1], semester};
+}
+
+export function isNumericCourseName(raw) {
+	return parseUnresolvedCourseLabel(raw).unresolved;
+}
+
+export function buildCoursesLookup(coursesList = [], gradesList = []) {
+	const map = new Map();
+	const add = (num, name) => {
+		const n = String(num ?? "").trim();
+		const nm = String(name ?? "").trim();
+		if (!n || !nm || isNumericCourseName(nm)) return;
+		for (const cand of getCourseNumCandidates(n)) {
+			if (!map.has(cand)) map.set(cand, nm);
+		}
+	};
+	for (const c of coursesList || []) {
+		if (c) add(c.num, c.name);
+	}
+	for (const g of gradesList || []) {
+		if (g) add(g.num, g.name);
+	}
+	return map;
+}
+
+export function lookupCourseName(courseNum, coursesMap) {
+	if (!courseNum || !coursesMap) return null;
+	for (const cand of getCourseNumCandidates(courseNum)) {
+		const val = coursesMap.get(cand);
+		if (val && !isNumericCourseName(val)) return val;
+	}
+	return null;
+}
+
+export function getCourseDisplay(assignment, coursesMap) {
+	const parsed = parseUnresolvedCourseLabel(assignment.course);
+	const cleanRaw = String(assignment.course ?? "").trim();
+	if (!parsed.unresolved && cleanRaw) return cleanRaw;
+
+	const targetNum = parsed.num || (assignment.courseNum ? String(assignment.courseNum).trim() : null);
+	const semSuffix = parsed.semester ? ` - ${parsed.semester}` : "";
+	if (targetNum) {
+		const resolved = lookupCourseName(targetNum, coursesMap);
+		if (resolved) {
+			return semSuffix && !resolved.includes(parsed.semester) ? `${resolved}${semSuffix}` : resolved;
+		}
+		return `${targetNum}${semSuffix}`;
+	}
+	return cleanRaw || "";
+}
+
+export function renderSystemFilterChips(activeSys, dataAttr = "data-sys-filter") {
+	const sysOptions = [
+		{id: "all", label: "הכל"},
+		{id: "moodle", label: SYSTEM_LABELS.moodle},
+		{id: "cs", label: SYSTEM_LABELS.cs},
+		{id: "webwork", label: SYSTEM_LABELS.webwork},
+		{id: "ua", label: SYSTEM_LABELS.ua},
+	];
+	return sysOptions
+		.map(
+			(s) => `
+			<button type="button" class="filter-chip ${activeSys === s.id ? "active" : ""}" ${dataAttr}="${s.id}" aria-pressed="${activeSys === s.id}">
+				${s.id !== "all" ? `<span class="sys-dot ${s.id}"></span>` : ""}
+				<span>${s.label}</span>
+			</button>
+		`
+		)
+		.join("");
+}
+
+export function collectSortedCourseNames(assignments, coursesList, coursesMap) {
+	const courseNames = new Set();
+	for (const c of coursesList || []) {
+		if (c.name && !isNumericCourseName(c.name)) courseNames.add(c.name);
+	}
+	for (const a of assignments || []) {
+		const name = getCourseDisplay(a, coursesMap);
+		if (name) courseNames.add(name);
+	}
+	return Array.from(courseNames).sort((a, b) => a.localeCompare(b, "he"));
+}
+
+export function populateCourseSelect(selectEl, sortedCourses, currentVal) {
+	if (!selectEl) return "";
+	selectEl.innerHTML =
+		`<option value="">כל הקורסים (${sortedCourses.length})</option>` +
+		sortedCourses.map((name) => `<option value="${escapeHtml(name)}">${escapeHtml(name)}</option>`).join("");
+	if (currentVal && sortedCourses.includes(currentVal)) {
+		selectEl.value = currentVal;
+		return currentVal;
+	}
+	selectEl.value = "";
 	return "";
+}
+
+export function matchesAssignmentFilters(assignment, {sysFilter = "all", courseFilter = "", searchQuery = ""}, coursesMap) {
+	if (sysFilter !== "all" && assignment.sys !== sysFilter) {
+		return false;
+	}
+	if (courseFilter && getCourseDisplay(assignment, coursesMap) !== courseFilter) {
+		return false;
+	}
+	const q = searchQuery.trim().toLowerCase();
+	if (q) {
+		const cName = getCourseDisplay(assignment, coursesMap).toLowerCase();
+		const matches =
+			assignment.title.toLowerCase().includes(q) ||
+			(assignment.description || "").toLowerCase().includes(q) ||
+			cName.includes(q) ||
+			(assignment.courseNum || "").toLowerCase().includes(q) ||
+			(SYSTEM_LABELS[assignment.sys] || "").toLowerCase().includes(q);
+		if (!matches) return false;
+	}
+	return true;
 }
 
 export function renderAssignmentsShell(container) {
@@ -117,7 +315,7 @@ export function renderAssignmentsContent(state) {
 	const now = Date.now();
 	const assignments = state.data?.assignments ?? [];
 	const coursesList = state.data?.courses ?? [];
-	const coursesMap = new Map(coursesList.map((c) => [c.num, c.name]));
+	const coursesMap = buildCoursesLookup(coursesList, state.data?.grades ?? []);
 
 	const openItems = assignments.filter((a) => !a.done);
 	const pinnedOpenItems = openItems.filter((a) => a.pinned);
@@ -194,44 +392,11 @@ export function renderAssignmentsContent(state) {
 		.join("");
 
 	// System filter chips
-	const sysOptions = [
-		{id: "all", label: "הכל"},
-		{id: "moodle", label: SYSTEM_LABELS.moodle},
-		{id: "cs", label: SYSTEM_LABELS.cs},
-		{id: "webwork", label: SYSTEM_LABELS.webwork},
-		{id: "ua", label: SYSTEM_LABELS.ua},
-	];
-	chipsRegion.innerHTML = sysOptions
-		.map(
-			(s) => `
-			<button type="button" class="filter-chip ${state.sysFilter === s.id ? "active" : ""}" data-sys-filter="${s.id}" aria-pressed="${state.sysFilter === s.id}">
-				${s.id !== "all" ? `<span class="sys-dot ${s.id}"></span>` : ""}
-				<span>${s.label}</span>
-			</button>
-		`
-		)
-		.join("");
+	chipsRegion.innerHTML = renderSystemFilterChips(state.sysFilter, "data-sys-filter");
 
 	// Populate course dropdown preserving selection
-	const courseNames = new Set();
-	for (const c of coursesList) {
-		if (c.name) courseNames.add(c.name);
-	}
-	for (const a of assignments) {
-		const name = getCourseDisplay(a, coursesMap);
-		if (name) courseNames.add(name);
-	}
-	const sortedCourses = Array.from(courseNames).sort((a, b) => a.localeCompare(b, "he"));
-	const prevCourse = state.courseFilter;
-	courseSelect.innerHTML =
-		`<option value="">כל הקורסים (${sortedCourses.length})</option>` +
-		sortedCourses.map((name) => `<option value="${escapeHtml(name)}">${escapeHtml(name)}</option>`).join("");
-	if (prevCourse && courseNames.has(prevCourse)) {
-		courseSelect.value = prevCourse;
-	} else {
-		state.courseFilter = "";
-		courseSelect.value = "";
-	}
+	const sortedCourses = collectSortedCourseNames(assignments, coursesList, coursesMap);
+	state.courseFilter = populateCourseSelect(courseSelect, sortedCourses, state.courseFilter);
 
 	if (searchInput && searchInput.value !== state.searchQuery) {
 		searchInput.value = state.searchQuery;
@@ -241,32 +406,20 @@ export function renderAssignmentsContent(state) {
 	}
 
 	// Filter assignments
-	let filtered =
+	const baseList =
 		state.assignTab === "open"
 			? openItems
 			: state.assignTab === "pinned"
 				? pinnedOpenItems
 				: doneItems;
 
-	if (state.sysFilter !== "all") {
-		filtered = filtered.filter((a) => a.sys === state.sysFilter);
-	}
-	if (state.courseFilter) {
-		filtered = filtered.filter((a) => getCourseDisplay(a, coursesMap) === state.courseFilter);
-	}
-	if (state.searchQuery.trim()) {
-		const q = state.searchQuery.trim().toLowerCase();
-		filtered = filtered.filter((a) => {
-			const cName = getCourseDisplay(a, coursesMap).toLowerCase();
-			return (
-				a.title.toLowerCase().includes(q) ||
-				(a.description || "").toLowerCase().includes(q) ||
-				cName.includes(q) ||
-				(a.courseNum || "").toLowerCase().includes(q) ||
-				(SYSTEM_LABELS[a.sys] || "").toLowerCase().includes(q)
-			);
-		});
-	}
+	const filtered = baseList.filter((a) =>
+		matchesAssignmentFilters(
+			a,
+			{sysFilter: state.sysFilter, courseFilter: state.courseFilter, searchQuery: state.searchQuery},
+			coursesMap
+		)
+	);
 
 	if (filtered.length === 0) {
 		const hasFilters = state.sysFilter !== "all" || state.courseFilter !== "" || state.searchQuery.trim() !== "";
@@ -346,16 +499,23 @@ export function renderAssignmentsContent(state) {
 	timelineRegion.innerHTML = html;
 }
 
-function renderAssignmentCard(item, coursesMap, now, state, showUrgency) {
+export function renderAssignmentCard(
+	item,
+	coursesMap,
+	now,
+	state,
+	showUrgency,
+	{highlightUid = state.highlightUid, timeOnly = false} = {}
+) {
 	const bucket = getBucketInfo(item.dueAt, now);
 	const urgencyClass = showUrgency && bucket.urgency ? `urgency-${bucket.urgency}` : "";
 	const relDue = item.dueAt !== null ? formatRelativeTime(item.dueAt, now) : "ללא תאריך הגשה";
-	const absDue = item.dueAt !== null ? formatAbsDate(item.dueAt) : "";
+	const absDue = item.dueAt !== null ? (timeOnly ? formatShortTime(item.dueAt) : formatAbsDate(item.dueAt)) : "";
 	const courseDisplay = getCourseDisplay(item, coursesMap);
 	const hasDesc = Boolean(item.description && item.description.trim().length > 0);
 	const expanded = state.expandedUids.has(item.uid);
 	const safeUrl = isSafeHttpUrl(item.url) ? item.url : null;
-	const highlighted = state.highlightUid === item.uid;
+	const highlighted = highlightUid === item.uid;
 	const swipeLabel = item.done ? "החזר לפתוחות" : "סמן כהושלמה";
 
 	return `
@@ -549,6 +709,7 @@ export function renderGradesView(container, state) {
 
 	const activeCourses = allGrades.filter((c) => !c.perm_ignored);
 	const ignoredCourses = allGrades.filter((c) => c.perm_ignored);
+	const coursesLookup = buildCoursesLookup(state.data?.courses ?? [], allGrades);
 
 	const isCourseSelected = (c) =>
 		state.selectedCourseOverrides.has(c.id) ? state.selectedCourseOverrides.get(c.id) : Boolean(c.selected);
@@ -643,7 +804,7 @@ export function renderGradesView(container, state) {
 							</div>
 						</header>
 						<div class="course-rows">
-							${sem.courses.map((c) => renderCourseRow(c, isCourseSelected(c), false)).join("")}
+							${sem.courses.map((c) => renderCourseRow(c, isCourseSelected(c), false, coursesLookup)).join("")}
 						</div>
 					</section>
 				`
@@ -659,7 +820,7 @@ export function renderGradesView(container, state) {
 							<span class="bucket-count tnum">${ignoredCourses.length}</span>
 						</summary>
 						<div class="course-rows">
-							${ignoredCourses.map((c) => renderCourseRow(c, false, true)).join("")}
+							${ignoredCourses.map((c) => renderCourseRow(c, false, true, coursesLookup)).join("")}
 						</div>
 					</details>`
 				: ""
@@ -667,26 +828,28 @@ export function renderGradesView(container, state) {
 	`;
 }
 
-function renderCourseRow(course, checked, isIgnored) {
-	const numeric = isNumericCourse(course);
+function renderCourseRow(course, checked, isIgnored, coursesLookup) {
+	const numeric = isNumericCourseName(course.name);
+	const resolvedName = numeric ? lookupCourseName(course.num, coursesLookup) || course.name : course.name;
+	const isNumericGrade = isNumericCourse(course);
 	const failed = isFailedCourse(course);
-	const passingBinary = !numeric && isPassingCreditsCourse(course);
-	const gradeDisplay = numeric ? String(course.grade) : String(course.grade || "עובר");
+	const passingBinary = !isNumericGrade && isPassingCreditsCourse(course);
+	const gradeDisplay = isNumericGrade ? String(course.grade) : String(course.grade || "עובר");
 
 	let badgeClass = "";
 	if (failed) badgeClass = "fail";
-	else if (numeric && Number(course.grade) >= 85) badgeClass = "high";
-	else if (!numeric) badgeClass = passingBinary ? "binary-pass" : "binary-neutral";
+	else if (isNumericGrade && Number(course.grade) >= 85) badgeClass = "high";
+	else if (!isNumericGrade) badgeClass = passingBinary ? "binary-pass" : "binary-neutral";
 
 	return `
 		<div class="course-row ${failed ? "is-failed" : ""} ${isIgnored ? "is-ignored" : ""}">
 			${
 				isIgnored
 					? `<span class="course-check" aria-hidden="true"></span>`
-					: `<input type="checkbox" class="course-check" data-grade-select="${escapeHtml(course.id)}" ${checked ? "checked" : ""} aria-label="סמן קורס ${escapeHtml(course.name)}" />`
+					: `<input type="checkbox" class="course-check" data-grade-select="${escapeHtml(course.id)}" ${checked ? "checked" : ""} aria-label="סמן קורס ${escapeHtml(resolvedName)}" />`
 			}
 			<div class="course-name-col">
-				<div class="course-title">${escapeHtml(course.name)}</div>
+				<div class="course-title">${escapeHtml(resolvedName)}</div>
 				<div class="course-num-sub tnum">${escapeHtml(course.num)}${isIgnored ? ` • ${escapeHtml(course.semester)} ${escapeHtml(course.year)}` : ""}</div>
 			</div>
 			<div class="course-metrics">
