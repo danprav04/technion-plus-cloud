@@ -13,6 +13,7 @@ import {
 	ICONS,
 	logoutSession,
 	postAssignmentAction,
+	refreshExams,
 	requestGradesSync,
 	requestPersistentStorage,
 	restoreTokenFromIdb,
@@ -29,6 +30,7 @@ import {
 import {
 	addDaysToKey,
 	getCalendarFilteredAssignments,
+	getCalendarFilteredExams,
 	jumpCalendarToToday,
 	renderCalendarShell,
 	renderCalendarView,
@@ -38,7 +40,11 @@ import {
 } from "./calendar.js";
 import {
 	buildCoursesLookup,
+	formatExamDateShort,
 	getCourseDisplay,
+	getExamCourseDisplay,
+	getLocalTodayDateKey,
+	isExamUpcoming,
 	renderAssignmentsContent,
 	renderAssignmentsShell,
 	renderGradesView,
@@ -62,7 +68,10 @@ const state = {
 	calCourseFilter: "",
 	calSearchQuery: "",
 	calHighlightUid: null,
+	calHighlightExamUid: null,
 	calUndatedOpen: false,
+	overviewShowMoedB: false,
+	examsRefreshBusy: false,
 	gradesScope: "all", // "all" | "selected"
 	selectedCourseOverrides: new Map(),
 	expandedUids: new Set(),
@@ -623,15 +632,40 @@ function buildCommandResults(query) {
 		.slice(0, 12)
 		.map((x) => x.item);
 
-	return {matchedActions, matchedAssignments};
+	const todayKey = getLocalTodayDateKey();
+	const examItems = (state.data?.exams ?? []).map((e) => {
+		const cName = getExamCourseDisplay(e, coursesMap);
+		return {
+			type: "exam",
+			uid: e.uid,
+			examDate: e.examDate,
+			examAt: e.examAt,
+			upcoming: isExamUpcoming(e, todayKey),
+			title: `${e.label} — ${cName}`,
+			sub: `${formatExamDateShort(e.examDate)}${e.startTime ? ` • ${e.startTime}` : ""}`,
+			searchStr: `${e.label} ${cName} ${e.courseNum || ""} ${e.notes || ""} מבחן בחינה מועד ${formatExamDateShort(e.examDate)}`,
+		};
+	});
+	const matchedExams = examItems
+		.map((e) => ({item: e, score: fuzzyScore(e.searchStr, query)}))
+		.filter((x) => x.score > 0)
+		.sort((a, b) => {
+			if (a.item.upcoming !== b.item.upcoming) return a.item.upcoming ? -1 : 1;
+			if (b.score !== a.score) return b.score - a.score;
+			return a.item.examDate.localeCompare(b.item.examDate) || a.item.examAt - b.item.examAt;
+		})
+		.slice(0, 8)
+		.map((x) => x.item);
+
+	return {matchedActions, matchedAssignments, matchedExams};
 }
 
 function renderCommandPalette() {
 	const input = document.getElementById("cmd-input");
 	const resultsEl = document.getElementById("cmd-results");
 	const query = input.value.trim();
-	const {matchedAssignments, matchedActions} = buildCommandResults(query);
-	const flat = [...matchedAssignments, ...matchedActions];
+	const {matchedAssignments, matchedExams, matchedActions} = buildCommandResults(query);
+	const flat = [...matchedExams, ...matchedAssignments, ...matchedActions];
 	state.cmdItems = flat;
 	if (state.cmdSelectedIndex >= flat.length) {
 		state.cmdSelectedIndex = Math.max(0, flat.length - 1);
@@ -644,6 +678,19 @@ function renderCommandPalette() {
 
 	let idx = 0;
 	let html = "";
+	if (matchedExams.length > 0) {
+		html += `<div class="cmd-group-label">מבחנים</div>`;
+		for (const item of matchedExams) {
+			const selected = idx === state.cmdSelectedIndex ? "selected" : "";
+			html += `
+				<button type="button" class="cmd-item ${selected}" data-cmd-idx="${idx}" role="option" aria-selected="${Boolean(selected)}">
+					<span><span class="sys-dot exam" style="display:inline-block;vertical-align:middle;margin-inline-end:6px;"></span>${escapeHtml(item.title)}</span>
+					<span class="cmd-item-sub tnum">${escapeHtml(item.sub)}</span>
+				</button>
+			`;
+			idx++;
+		}
+	}
 	if (matchedAssignments.length > 0) {
 		html += `<div class="cmd-group-label">מטלות</div>`;
 		for (const item of matchedAssignments) {
@@ -711,6 +758,36 @@ function focusAssignmentByUid(uid) {
 	});
 }
 
+function focusExamOnCalendar(uid, dateKey) {
+	if (!dateKey) return;
+	// Ensure exams are visible when jumping explicitly to an exam
+	if (state.calSysFilter !== "all" && state.calSysFilter !== "exam") {
+		state.calSysFilter = "all";
+	}
+	if (state.calStatusFilter === "pinned") {
+		state.calStatusFilter = "all";
+	}
+	state.calHighlightUid = null;
+	state.calHighlightExamUid = uid || null;
+	setCalendarDateFocus(state, dateKey);
+	setActiveView("calendar");
+	requestAnimationFrame(() => {
+		const calView = document.getElementById("view-calendar");
+		const card = uid
+			? calView?.querySelector(`[data-exam-uid="${CSS.escape(uid)}"]`)
+			: calView?.querySelector(".cal-day-panel");
+		card?.scrollIntoView({behavior: "smooth", block: "nearest"});
+		if (uid) {
+			setTimeout(() => {
+				if (state.calHighlightExamUid === uid) {
+					state.calHighlightExamUid = null;
+					card?.classList.remove("is-highlight");
+				}
+			}, 1800);
+		}
+	});
+}
+
 function executeCommandItem(item) {
 	if (!item) return;
 	closeCommandPalette();
@@ -724,6 +801,8 @@ function executeCommandItem(item) {
 		if (state.view === "status") renderCurrentView();
 	} else if (item.type === "assignment") {
 		focusAssignmentByUid(item.uid);
+	} else if (item.type === "exam") {
+		focusExamOnCalendar(item.uid, item.examDate);
 	}
 }
 
@@ -885,6 +964,33 @@ async function handleTestPush() {
 		state.pushFeedback = {ok: false, text: err.message || "שליחת התראת הבדיקה נכשלה"};
 	} finally {
 		state.pushBusy = false;
+		renderCurrentView();
+	}
+}
+
+async function handleRefreshExams() {
+	if (state.examsRefreshBusy) return;
+	state.examsRefreshBusy = true;
+	renderCurrentView();
+	try {
+		const res = await refreshExams(true);
+		if (!state.data) state.data = {assignments: [], courses: [], grades: [], exams: []};
+		if (Array.isArray(res?.exams)) state.data.exams = res.exams;
+		if (res?.examSync) state.data.examSync = res.examSync;
+		if (res?.ok) {
+			if (res.skipped && res.reason === "cooldown") {
+				showToast("מועדי הבחינות רועננו ממש לאחרונה");
+			} else {
+				const cnt = Array.isArray(res.exams) ? res.exams.length : (res.count ?? 0);
+				showToast(`מועדי הבחינות עודכנו (${cnt} מועדים)`);
+			}
+		} else {
+			showToast(res?.error ? `עדכון הבחינות נכשל (${res.error})` : "עדכון הבחינות נכשל");
+		}
+	} catch (err) {
+		showToast(err.message || "עדכון הבחינות נכשל");
+	} finally {
+		state.examsRefreshBusy = false;
 		renderCurrentView();
 	}
 }
@@ -1319,6 +1425,21 @@ function bindEvents() {
 			document.getElementById("assignments-search")?.focus();
 			return;
 		}
+		if (e.target.closest("#toggle-overview-moedb")) {
+			state.overviewShowMoedB = !state.overviewShowMoedB;
+			renderAssignmentsContent(state);
+			return;
+		}
+		const jumpExamBtn = e.target.closest("[data-jump-exam-date]");
+		if (jumpExamBtn) {
+			focusExamOnCalendar(jumpExamBtn.dataset.jumpExamUid || null, jumpExamBtn.dataset.jumpExamDate);
+			return;
+		}
+		const navBtn = e.target.closest("[data-nav]");
+		if (navBtn) {
+			setActiveView(navBtn.dataset.nav);
+			return;
+		}
 		if (e.target.closest("#reset-filters-btn")) {
 			state.sysFilter = "all";
 			state.courseFilter = "";
@@ -1367,20 +1488,23 @@ function bindEvents() {
 
 	calView.addEventListener("click", (e) => {
 		if (e.target.closest("#cal-prev-btn")) {
-			stepCalendarPeriod(state, -1, getCalendarFilteredAssignments(state));
+			stepCalendarPeriod(state, -1, getCalendarFilteredAssignments(state), Date.now(), getCalendarFilteredExams(state));
 			state.calHighlightUid = null;
+			state.calHighlightExamUid = null;
 			renderCalendarView(state);
 			return;
 		}
 		if (e.target.closest("#cal-next-btn")) {
-			stepCalendarPeriod(state, 1, getCalendarFilteredAssignments(state));
+			stepCalendarPeriod(state, 1, getCalendarFilteredAssignments(state), Date.now(), getCalendarFilteredExams(state));
 			state.calHighlightUid = null;
+			state.calHighlightExamUid = null;
 			renderCalendarView(state);
 			return;
 		}
 		if (e.target.closest("#cal-today-btn")) {
 			jumpCalendarToToday(state);
 			state.calHighlightUid = null;
+			state.calHighlightExamUid = null;
 			renderCalendarView(state);
 			return;
 		}
@@ -1426,6 +1550,11 @@ function bindEvents() {
 				state.calHighlightUid = null;
 				renderCalendarView(state);
 			}
+			return;
+		}
+		const jumpExamBtn = e.target.closest("[data-jump-exam-date]");
+		if (jumpExamBtn) {
+			focusExamOnCalendar(jumpExamBtn.dataset.jumpExamUid || null, jumpExamBtn.dataset.jumpExamDate);
 			return;
 		}
 		const jumpBtn = e.target.closest("[data-cal-jump-date]");
@@ -1535,6 +1664,10 @@ function bindEvents() {
 			refreshDashboard({manual: true});
 			return;
 		}
+		if (e.target.closest("#status-exams-refresh-btn")) {
+			handleRefreshExams();
+			return;
+		}
 		if (e.target.closest('[data-action="request-grades-sync"]')) {
 			handleRequestGradesSync();
 			return;
@@ -1576,7 +1709,10 @@ function bindEvents() {
 			state.selectedCourseOverrides.clear();
 			state.expandedUids.clear();
 			state.calHighlightUid = null;
+			state.calHighlightExamUid = null;
 			state.calUndatedOpen = false;
+			state.overviewShowMoedB = false;
+			state.examsRefreshBusy = false;
 			showLoginView();
 		}
 	});

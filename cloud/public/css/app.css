@@ -43,6 +43,10 @@
 	--sys-ua-border: rgba(167, 139, 250, 0.3);
 	--sys-ua-text: #c4b5fd;
 
+	--sys-exam-bg: rgba(244, 63, 94, 0.13);
+	--sys-exam-border: rgba(244, 63, 94, 0.34);
+	--sys-exam-text: #fda4af;
+
 	/* Motion */
 	--ease-snappy: cubic-bezier(0.16, 1, 0.3, 1);
 	--dur-fast: 130ms;
@@ -120,6 +124,10 @@
 	--sys-ua-bg: rgba(124, 58, 237, 0.1);
 	--sys-ua-border: rgba(124, 58, 237, 0.24);
 	--sys-ua-text: #6d28d9;
+
+	--sys-exam-bg: rgba(244, 63, 94, 0.09);
+	--sys-exam-border: rgba(225, 29, 72, 0.26);
+	--sys-exam-text: #be123c;
 
 	--orb-1-color: rgba(94, 106, 210, 0.11);
 	--orb-2-color: rgba(56, 189, 248, 0.1);
@@ -1497,6 +1505,11 @@ body {
 .sys-dot.ua {
 	background: #a78bfa;
 }
+.sys-dot.exam {
+	background: #f43f5e;
+	border-radius: 2px;
+	transform: rotate(45deg);
+}
 
 /* Bucket Timeline Groups */
 .bucket-group {
@@ -1748,6 +1761,11 @@ body {
 	background: var(--sys-ua-bg);
 	border-color: var(--sys-ua-border);
 	color: var(--sys-ua-text);
+}
+.sys-badge.exam {
+	background: var(--sys-exam-bg);
+	border-color: var(--sys-exam-border);
+	color: var(--sys-exam-text);
 }
 
 .course-chip {
@@ -3840,5 +3858,486 @@ html[dir="rtl"] .switch-input:checked::after {
 	.cal-filter-inputs .course-select {
 		width: 100%;
 		max-width: none;
+	}
+}
+
+/* Upcoming Exam Dates (Overview + Calendar + Day Panel + Week Cards) */
+.bucket-count.is-exam {
+	background: var(--sys-exam-bg);
+	border: 1px solid var(--sys-exam-border);
+	color: var(--sys-exam-text);
+}
+
+.cal-jump-pill.is-exam {
+	background: var(--sys-exam-bg);
+	border-color: var(--sys-exam-border);
+	color: var(--sys-exam-text);
+}
+
+.cal-jump-exam-btn {
+	background: var(--sys-exam-bg);
+	border-color: var(--sys-exam-border);
+	color: var(--sys-exam-text);
+}
+
+.cal-jump-exam-btn:hover {
+	filter: brightness(1.06);
+}
+
+.cal-day-empty-actions {
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	gap: 6px;
+	width: 100%;
+}
+
+.cal-day-cell.has-exam:not(.is-selected) {
+	background: linear-gradient(180deg, rgba(244, 63, 94, 0.06), var(--surface-card) 58%);
+}
+
+.cal-event-pill.sys-exam {
+	background: var(--sys-exam-bg);
+	border-color: var(--sys-exam-border);
+	color: var(--sys-exam-text);
+	border-inline-start: 2.5px solid #f43f5e;
+}
+
+.cal-event-pill.sys-exam.is-moed-b {
+	border-style: dashed;
+	border-inline-start-style: solid;
+	opacity: 0.9;
+}
+
+.cal-dot-pip.sys-exam {
+	background: #f43f5e;
+	border-radius: 1.5px;
+	transform: rotate(45deg);
+}
+
+.cal-week-col.has-exam:not(.is-today) {
+	border-color: var(--sys-exam-border);
+}
+
+.cal-week-exam-card {
+	background: var(--sys-exam-bg);
+	border-color: var(--sys-exam-border);
+	border-inline-start: 3px solid #f43f5e;
+}
+
+.cal-week-exam-card:hover {
+	background: rgba(244, 63, 94, 0.17);
+	border-color: var(--sys-exam-border);
+}
+
+.exam-card {
+	padding: 12px 13px;
+	background: var(--sys-exam-bg);
+	border-color: var(--sys-exam-border);
+	border-inline-start: 3px solid #f43f5e;
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+}
+
+.exam-card.is-moed-b {
+	border-inline-start-color: rgba(244, 63, 94, 0.65);
+}
+
+.exam-card.is-past {
+	opacity: 0.62;
+	background: var(--surface-subtle);
+	border-color: var(--border-hairline);
+	border-inline-start-color: var(--text-muted);
+}
+
+.exam-card.is-highlight {
+	border-color: #f43f5e;
+	box-shadow: 0 0 0 2px rgba(244, 63, 94, 0.25);
+}
+
+.exam-card-top {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+}
+
+.exam-card-badges {
+	display: flex;
+	align-items: center;
+	gap: 7px;
+	flex-wrap: wrap;
+	min-width: 0;
+}
+
+.exam-course-num {
+	font-size: 11px;
+	color: var(--text-tertiary);
+}
+
+.exam-link-btn {
+	width: 28px;
+	height: 28px;
+	flex-shrink: 0;
+}
+
+.exam-card-title {
+	margin: 0;
+	font-size: 13.5px;
+	font-weight: 600;
+	color: var(--text-primary);
+	line-height: 1.35;
+}
+
+.exam-card-meta {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+	flex-wrap: wrap;
+	font-size: 12px;
+}
+
+.exam-rel {
+	font-weight: 600;
+	color: var(--sys-exam-text);
+}
+
+.exam-rel.danger {
+	color: var(--danger-text);
+}
+
+.exam-rel.warn {
+	color: var(--warn-text);
+}
+
+.exam-date-inline {
+	color: var(--text-secondary);
+	font-size: 11.5px;
+}
+
+.exam-card-notes {
+	font-size: 11.5px;
+	color: var(--text-secondary);
+	padding-top: 6px;
+	border-top: 1px solid var(--border-hairline);
+	line-height: 1.45;
+}
+
+/* Overview Upcoming Exams Strip */
+.overview-exams-card {
+	margin-top: 12px;
+	padding: 13px 15px;
+}
+
+.overview-exams-header {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 10px;
+	flex-wrap: wrap;
+	margin-bottom: 11px;
+}
+
+.overview-exams-title-wrap {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+}
+
+.overview-exams-icon {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 26px;
+	height: 26px;
+	border-radius: 7px;
+	background: var(--sys-exam-bg);
+	border: 1px solid var(--sys-exam-border);
+	color: var(--sys-exam-text);
+}
+
+.overview-exams-icon .icon-svg {
+	width: 15px;
+	height: 15px;
+}
+
+.overview-exams-title {
+	margin: 0;
+	font-size: 14px;
+	font-weight: 600;
+	letter-spacing: -0.01em;
+}
+
+.overview-exams-actions {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+}
+
+.overview-exams-grid {
+	display: grid;
+	grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+	gap: 9px;
+}
+
+.overview-exam-item {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	width: 100%;
+	padding: 9px 10px;
+	border-radius: 10px;
+	border: 1px solid var(--border-hairline);
+	background: var(--surface-subtle);
+	color: var(--text-primary);
+	font-family: inherit;
+	text-align: start;
+	cursor: pointer;
+	transition:
+		background-color var(--dur-fast) var(--ease-snappy),
+		border-color var(--dur-fast) var(--ease-snappy),
+		transform 80ms var(--ease-snappy);
+}
+
+.overview-exam-item:hover {
+	background: var(--surface-raised);
+	border-color: var(--sys-exam-border);
+}
+
+.overview-exam-item:active {
+	transform: scale(0.99);
+}
+
+.overview-exam-item.is-moed-b {
+	opacity: 0.88;
+}
+
+.overview-exam-item.urgency-danger {
+	border-color: var(--danger-border);
+}
+
+.exam-date-tile {
+	width: 44px;
+	height: 44px;
+	border-radius: 9px;
+	background: var(--sys-exam-bg);
+	border: 1px solid var(--sys-exam-border);
+	color: var(--sys-exam-text);
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	justify-content: center;
+	flex-shrink: 0;
+	line-height: 1.05;
+}
+
+.exam-date-tile-day {
+	font-size: 16px;
+	font-weight: 600;
+}
+
+.exam-date-tile-month {
+	font-size: 10px;
+	font-weight: 500;
+	margin-top: 2px;
+}
+
+.overview-exam-body {
+	flex: 1;
+	min-width: 0;
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+}
+
+.overview-exam-top {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 6px;
+}
+
+.exam-kind-tag {
+	font-size: 10.5px;
+	font-weight: 600;
+	padding: 1px 6px;
+	border-radius: 999px;
+	background: var(--sys-exam-bg);
+	border: 1px solid var(--sys-exam-border);
+	color: var(--sys-exam-text);
+	white-space: nowrap;
+}
+
+.exam-kind-tag.is-moed-b {
+	background: var(--surface-raised);
+	border-color: var(--border-hover);
+	color: var(--text-secondary);
+}
+
+.overview-exam-rel {
+	font-size: 11px;
+	font-weight: 500;
+	color: var(--text-secondary);
+	white-space: nowrap;
+}
+
+.overview-exam-rel.danger {
+	color: var(--danger-text);
+	font-weight: 600;
+}
+
+.overview-exam-rel.warn {
+	color: var(--warn-text);
+}
+
+.overview-exam-course {
+	font-size: 12.5px;
+	font-weight: 600;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	color: var(--text-primary);
+}
+
+.overview-exam-sub {
+	font-size: 11px;
+	color: var(--text-tertiary);
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+/* Calendar Upcoming Exams List Card */
+.cal-upcoming-exams-card {
+	margin-top: 14px;
+	overflow: hidden;
+}
+
+.cal-upcoming-exams-header {
+	padding: 12px 16px;
+	background: var(--surface-subtle);
+	border-bottom: 1px solid var(--border-hairline);
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 10px;
+	flex-wrap: wrap;
+}
+
+.cal-upcoming-exams-list {
+	display: flex;
+	flex-direction: column;
+}
+
+.cal-upcoming-exam-row {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	padding: 0 12px;
+	border-bottom: 1px solid var(--border-hairline);
+	transition: background-color var(--dur-fast) var(--ease-snappy);
+}
+
+.cal-upcoming-exam-row:last-child {
+	border-bottom: none;
+}
+
+.cal-upcoming-exam-row:hover {
+	background: var(--surface-raised);
+}
+
+.cal-upcoming-exam-row.is-moed-b {
+	opacity: 0.9;
+}
+
+.cal-upcoming-exam-main {
+	flex: 1;
+	min-width: 0;
+	display: flex;
+	align-items: center;
+	gap: 12px;
+	padding: 11px 4px;
+	border: none;
+	background: transparent;
+	color: var(--text-primary);
+	font-family: inherit;
+	text-align: start;
+	cursor: pointer;
+}
+
+.cal-upcoming-exam-info {
+	flex: 1;
+	min-width: 0;
+	display: flex;
+	flex-direction: column;
+	gap: 3px;
+}
+
+.cal-upcoming-exam-top {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	flex-wrap: wrap;
+}
+
+.cal-upcoming-exam-course {
+	font-size: 13.5px;
+	font-weight: 600;
+	color: var(--text-primary);
+}
+
+.cal-upcoming-exam-meta {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	flex-wrap: wrap;
+	font-size: 12px;
+	color: var(--text-secondary);
+}
+
+.cal-upcoming-exam-notes {
+	font-size: 11.5px;
+	color: var(--text-tertiary);
+}
+
+.exam-rel-pill {
+	flex-shrink: 0;
+	font-size: 11.5px;
+	font-weight: 600;
+	padding: 4px 10px;
+	border-radius: 999px;
+	background: var(--sys-exam-bg);
+	border: 1px solid var(--sys-exam-border);
+	color: var(--sys-exam-text);
+	white-space: nowrap;
+}
+
+.exam-rel-pill.danger {
+	background: var(--danger-soft);
+	border-color: var(--danger-border);
+	color: var(--danger-text);
+}
+
+.exam-rel-pill.warn {
+	background: var(--warn-soft);
+	border-color: var(--warn-border);
+	color: var(--warn-text);
+}
+
+@media (max-width: 640px) {
+	.overview-exams-grid {
+		grid-template-columns: 1fr;
+	}
+
+	.cal-upcoming-exam-main {
+		align-items: flex-start;
+		gap: 10px;
+	}
+
+	.exam-rel-pill {
+		font-size: 10.5px;
+		padding: 3px 8px;
 	}
 }

@@ -8,6 +8,7 @@ import {
 	resolveCourseNamesFromSap,
 	type CourseNameLookupInput,
 } from "./courses";
+import {mapExamRow, syncCourseExams} from "./exams";
 import {storeMoodleFeed, syncMoodleFromCloud} from "./feeds";
 import {
 	getNotificationPrefs,
@@ -24,6 +25,9 @@ import type {
 	CloudFeedRow,
 	CourseItem,
 	Env,
+	ExamRow,
+	ExamSyncMetaRow,
+	ExamSyncSummary,
 	GradeRow,
 	GradesSyncRequestSummary,
 	HWSystem,
@@ -239,6 +243,18 @@ function mapGradesSyncSummary(row: RemoteCommandRow | null | undefined): GradesS
 		status: row.status,
 		completedAt: row.completed_at ?? null,
 		result,
+	};
+}
+
+function mapExamSyncSummary(row: ExamSyncMetaRow | null | undefined): ExamSyncSummary {
+	return {
+		lastRunAt: row?.last_run_at ?? null,
+		lastOk: row?.last_ok !== null && row?.last_ok !== undefined ? Boolean(row.last_ok) : null,
+		lastSource: row?.last_source ?? null,
+		lastError: row?.last_error ?? null,
+		lastCount: row?.last_count ?? null,
+		peryr: row?.peryr ?? null,
+		perid: row?.perid ?? null,
 	};
 }
 
@@ -520,6 +536,12 @@ async function handleSync(request: Request, env: Env, ctx: ExecutionContext): Pr
 		);
 	}
 
+	ctx.waitUntil(
+		syncCourseExams(env).catch((err) => {
+			console.error("Post-sync exams refresh error:", err);
+		})
+	);
+
 	return jsonResponse({
 		ok: true,
 		syncedAt,
@@ -561,7 +583,7 @@ async function handleActionsAck(request: Request, env: Env): Promise<Response> {
 	return jsonResponse({ok: true, deleted});
 }
 
-async function handleDashboard(env: Env): Promise<Response> {
+async function handleDashboard(env: Env, ctx: ExecutionContext): Promise<Response> {
 	const results = await env.DB.batch([
 		env.DB.prepare(
 			"SELECT uid, sys, event_id, title, description, course, course_num, due_at, done, pinned, url, first_seen, updated_at FROM assignments ORDER BY due_at IS NULL ASC, due_at ASC, title ASC"
@@ -578,6 +600,12 @@ async function handleDashboard(env: Env): Promise<Response> {
 		env.DB.prepare(
 			"SELECT command, requested_at, status, completed_at, result_json FROM remote_commands WHERE command = 'sync_grades'"
 		),
+		env.DB.prepare(
+			"SELECT uid, course_num, course_name, peryr, perid, kind, label, exam_date, start_time, end_time, exam_at, notes, url, updated_at FROM exams ORDER BY exam_date ASC, exam_at ASC, course_num ASC"
+		),
+		env.DB.prepare(
+			"SELECT id, last_run_at, last_ok, last_source, last_error, last_count, course_sig, peryr, perid FROM exam_sync_meta WHERE id = 1"
+		),
 	]);
 
 	const assignmentRows = (results[0].results ?? []) as AssignmentRow[];
@@ -590,6 +618,8 @@ async function handleDashboard(env: Env): Promise<Response> {
 		"source" | "enabled" | "last_run_at" | "last_ok" | "last_error" | "last_count"
 	> | undefined) ?? null;
 	const gradesCmdRow = (results[6].results?.[0] as RemoteCommandRow | undefined) ?? null;
+	let examRows = (results[7].results ?? []) as ExamRow[];
+	let examMetaRow = (results[8].results?.[0] as ExamSyncMetaRow | undefined) ?? null;
 
 	// Heal any numeric-only or missing course names in assignments, courses, and grades via SAP OData
 	let coursesLookup = buildCourseNameLookup(
@@ -707,12 +737,38 @@ async function handleDashboard(env: Env): Promise<Response> {
 		lastCount: feedRow?.last_count ?? null,
 	};
 
+	if (examMetaRow?.last_run_at === null || examMetaRow?.last_run_at === undefined) {
+		try {
+			await syncCourseExams(env);
+			const refreshed = await env.DB.batch([
+				env.DB.prepare(
+					"SELECT uid, course_num, course_name, peryr, perid, kind, label, exam_date, start_time, end_time, exam_at, notes, url, updated_at FROM exams ORDER BY exam_date ASC, exam_at ASC, course_num ASC"
+				),
+				env.DB.prepare(
+					"SELECT id, last_run_at, last_ok, last_source, last_error, last_count, course_sig, peryr, perid FROM exam_sync_meta WHERE id = 1"
+				),
+			]);
+			examRows = (refreshed[0].results ?? []) as ExamRow[];
+			examMetaRow = (refreshed[1].results?.[0] as ExamSyncMetaRow | undefined) ?? null;
+		} catch (err) {
+			console.error("Initial exam sync failed:", err);
+		}
+	} else {
+		ctx.waitUntil(
+			syncCourseExams(env).catch((err) => {
+				console.error("Background exam sync failed:", err);
+			})
+		);
+	}
+
 	return jsonResponse({
 		ok: true,
 		serverTime: Date.now(),
 		assignments: assignmentRows.map(mapAssignmentRow),
 		courses: sanitizedCourses.sort((a, b) => a.num.localeCompare(b.num)),
 		grades: gradeRows.map(mapGradeRow),
+		exams: examRows.map(mapExamRow),
+		examSync: mapExamSyncSummary(examMetaRow),
 		lastSync: syncLogRow
 			? {
 					at: syncLogRow.synced_at,
@@ -723,6 +779,27 @@ async function handleDashboard(env: Env): Promise<Response> {
 		pendingActionCount: pendingCount,
 		cloudSync,
 		gradesSyncRequest: mapGradesSyncSummary(gradesCmdRow),
+	});
+}
+
+async function handleExamsRefresh(request: Request, env: Env): Promise<Response> {
+	const rawBody = await readOptionalJsonBodyWithLimit(request);
+	const {force} = validateCloudSyncPayload(rawBody);
+	const syncResult = await syncCourseExams(env, {force});
+	const refreshed = await env.DB.batch([
+		env.DB.prepare(
+			"SELECT uid, course_num, course_name, peryr, perid, kind, label, exam_date, start_time, end_time, exam_at, notes, url, updated_at FROM exams ORDER BY exam_date ASC, exam_at ASC, course_num ASC"
+		),
+		env.DB.prepare(
+			"SELECT id, last_run_at, last_ok, last_source, last_error, last_count, course_sig, peryr, perid FROM exam_sync_meta WHERE id = 1"
+		),
+	]);
+	const examRows = (refreshed[0].results ?? []) as ExamRow[];
+	const examMetaRow = (refreshed[1].results?.[0] as ExamSyncMetaRow | undefined) ?? null;
+	return jsonResponse({
+		...syncResult,
+		exams: examRows.map(mapExamRow),
+		examSync: mapExamSyncSummary(examMetaRow),
 	});
 }
 
@@ -1032,7 +1109,10 @@ export default {
 				return await handleActionsAck(request, env);
 			}
 			if (request.method === "GET" && path === "/api/dashboard") {
-				return await handleDashboard(env);
+				return await handleDashboard(env, ctx);
+			}
+			if (request.method === "POST" && path === "/api/exams/refresh") {
+				return await handleExamsRefresh(request, env);
 			}
 			if (request.method === "POST" && path === "/api/grades/request-sync") {
 				return await handleGradesRequestSync(env);
@@ -1075,6 +1155,11 @@ export default {
 					await syncMoodleFromCloud(env, ctx);
 				} catch (err) {
 					console.error("Scheduled cloud Moodle sync error:", err);
+				}
+				try {
+					await syncCourseExams(env);
+				} catch (err) {
+					console.error("Scheduled course exams sync error:", err);
 				}
 				try {
 					await handleScheduledDeadlines(env);

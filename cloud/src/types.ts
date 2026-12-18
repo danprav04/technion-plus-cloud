@@ -221,3 +221,62 @@ export interface CommandCompletePayload {
 	updated?: number;
 	error?: string | null;
 }
+
+export type ExamKind = "FI" | "FB" | "MI" | "M2" | "M3";
+export type ExamSyncSource = "sap" | "catalog";
+
+export interface ExamItem {
+	uid: string;
+	courseNum: string;
+	courseName: string | null;
+	peryr: string;
+	perid: "200" | "201" | "202";
+	kind: ExamKind;
+	label: string;
+	examDate: string; // YYYY-MM-DD
+	startTime: string | null; // HH:MM
+	endTime: string | null; // HH:MM
+	examAt: number; // ms epoch
+	notes: string;
+	url: string | null;
+	updatedAt: number;
+}
+
+export interface ExamRow {
+	uid: string;
+	course_num: string;
+	course_name: string | null;
+	peryr: string;
+	perid: "200" | "201" | "202";
+	kind: ExamKind;
+	label: string;
+	exam_date: string;
+	start_time: string | null;
+	end_time: string | null;
+	exam_at: number;
+	notes: string;
+	url: string | null;
+	updated_at: number;
+}
+
+export interface ExamSyncMetaRow {
+	id: number;
+	last_run_at: number | null;
+	last_ok: number | null;
+	last_source: ExamSyncSource | null;
+	last_error: string | null;
+	last_count: number | null;
+	course_sig: string | null;
+	peryr: string | null;
+	perid: "200" | "201" | "202" | null;
+}
+
+export interface ExamSyncSummary {
+	lastRunAt: number | null;
+	lastOk: boolean | null;
+	lastSource: ExamSyncSource | null;
+	lastError: string | null;
+	lastCount: number | null;
+	peryr: string | null;
+	perid: "200" | "201" | "202" | null;
+}

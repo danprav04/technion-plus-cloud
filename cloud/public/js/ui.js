@@ -203,7 +203,7 @@ export function getCourseDisplay(assignment, coursesMap) {
 	return cleanRaw || "";
 }
 
-export function renderSystemFilterChips(activeSys, dataAttr = "data-sys-filter") {
+export function renderSystemFilterChips(activeSys, dataAttr = "data-sys-filter", {includeExams = false} = {}) {
 	const sysOptions = [
 		{id: "all", label: "הכל"},
 		{id: "moodle", label: SYSTEM_LABELS.moodle},
@@ -211,6 +211,9 @@ export function renderSystemFilterChips(activeSys, dataAttr = "data-sys-filter")
 		{id: "webwork", label: SYSTEM_LABELS.webwork},
 		{id: "ua", label: SYSTEM_LABELS.ua},
 	];
+	if (includeExams) {
+		sysOptions.push({id: "exam", label: SYSTEM_LABELS.exam});
+	}
 	return sysOptions
 		.map(
 			(s) => `
@@ -221,6 +224,207 @@ export function renderSystemFilterChips(activeSys, dataAttr = "data-sys-filter")
 		`
 		)
 		.join("");
+}
+
+const examShortMonthFmt = new Intl.DateTimeFormat("he-IL", {month: "short"});
+const examWeekdayFmt = new Intl.DateTimeFormat("he-IL", {weekday: "short"});
+
+function parseExamDateLocal(examDate) {
+	const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(examDate ?? ""));
+	if (!m) return null;
+	const year = Number(m[1]);
+	const month = Number(m[2]);
+	const day = Number(m[3]);
+	const d = new Date(year, month - 1, day);
+	if (d.getFullYear() !== year || d.getMonth() !== month - 1 || d.getDate() !== day) return null;
+	return d;
+}
+
+export function getLocalTodayDateKey(now = Date.now()) {
+	const d = new Date(now);
+	return `${String(d.getFullYear()).padStart(4, "0")}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
+export function getExamCourseDisplay(exam, coursesMap) {
+	if (exam?.courseName && !isNumericCourseName(exam.courseName)) {
+		return exam.courseName;
+	}
+	if (exam?.courseNum) {
+		const resolved = lookupCourseName(exam.courseNum, coursesMap);
+		if (resolved) return resolved;
+		return exam.courseNum;
+	}
+	return exam?.courseName || "";
+}
+
+export function formatExamTimeRange(exam) {
+	if (!exam?.startTime) return "";
+	if (exam.endTime) return `${exam.startTime}–${exam.endTime}`;
+	return exam.startTime;
+}
+
+export function formatExamDateShort(examDate) {
+	const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(examDate ?? ""));
+	if (!m) return String(examDate ?? "");
+	return `${m[3]}/${m[2]}/${m[1]}`;
+}
+
+export function getExamDayParts(examDate) {
+	const d = parseExamDateLocal(examDate);
+	if (!d) return {day: "—", monthShort: "", weekdayShort: "", numeric: String(examDate ?? "")};
+	return {
+		day: String(d.getDate()),
+		monthShort: examShortMonthFmt.format(d).replace(/\.$/, ""),
+		weekdayShort: examWeekdayFmt.format(d),
+		numeric: formatExamDateShort(examDate),
+	};
+}
+
+export function getExamDaysDiff(examDate, now = Date.now()) {
+	const target = parseExamDateLocal(examDate);
+	if (!target) return null;
+	const n = new Date(now);
+	const todayUtc = Date.UTC(n.getFullYear(), n.getMonth(), n.getDate());
+	const targetUtc = Date.UTC(target.getFullYear(), target.getMonth(), target.getDate());
+	return Math.round((targetUtc - todayUtc) / DAY_MS);
+}
+
+export function formatExamCountdownText(examDate, now = Date.now()) {
+	const diffDays = getExamDaysDiff(examDate, now);
+	if (diffDays === null) return "";
+	if (diffDays === 0) return "היום";
+	if (diffDays === 1) return "מחר";
+	if (diffDays === 2) return "בעוד יומיים";
+	if (diffDays > 2) return `בעוד ${diffDays} ימים`;
+	if (diffDays === -1) return "אתמול";
+	if (diffDays === -2) return "לפני יומיים";
+	return `לפני ${Math.abs(diffDays)} ימים`;
+}
+
+export function isExamUpcoming(exam, todayKey) {
+	return Boolean(exam?.examDate && exam.examDate >= todayKey);
+}
+
+export function matchesExamFilters(exam, {sysFilter = "all", courseFilter = "", searchQuery = ""}, coursesMap) {
+	if (sysFilter !== "all" && sysFilter !== "exam") {
+		return false;
+	}
+	const cName = getExamCourseDisplay(exam, coursesMap);
+	if (courseFilter && cName !== courseFilter) {
+		return false;
+	}
+	const q = searchQuery.trim().toLowerCase();
+	if (q) {
+		const hay = `${exam.label} ${cName} ${exam.courseNum || ""} ${exam.notes || ""} מבחן מבחנים בחינה מועד ${formatExamDateShort(exam.examDate)}`.toLowerCase();
+		if (!hay.includes(q)) return false;
+	}
+	return true;
+}
+
+export function renderExamCard(exam, coursesMap, now, {highlightExamUid = null} = {}) {
+	const courseDisplay = getExamCourseDisplay(exam, coursesMap);
+	const timeRange = formatExamTimeRange(exam);
+	const relText = formatExamCountdownText(exam.examDate, now);
+	const diffDays = getExamDaysDiff(exam.examDate, now);
+	const isPast = diffDays !== null && diffDays < 0;
+	const urgency = !isPast && diffDays !== null ? (diffDays <= 7 ? "danger" : diffDays <= 21 ? "warn" : "") : "";
+	const safeUrl = isSafeHttpUrl(exam.url) ? exam.url : null;
+	const highlighted = highlightExamUid === exam.uid;
+	const isMoedB = exam.kind === "FB";
+	const isMidterm = exam.kind === "MI" || exam.kind === "M2" || exam.kind === "M3";
+
+	return `
+		<article class="card-slick exam-card ${isPast ? "is-past" : ""} ${isMoedB ? "is-moed-b" : ""} ${isMidterm ? "is-midterm" : ""} ${urgency ? `urgency-${urgency}` : ""} ${highlighted ? "is-highlight" : ""}" data-exam-uid="${escapeHtml(exam.uid)}">
+			<div class="exam-card-top">
+				<div class="exam-card-badges">
+					<span class="sys-badge exam">
+						<span class="sys-dot exam"></span>
+						<span>${escapeHtml(exam.label)}</span>
+					</span>
+					${exam.courseNum ? `<span class="exam-course-num tnum">${escapeHtml(exam.courseNum)}</span>` : ""}
+				</div>
+				${
+					safeUrl
+						? `<a class="icon-btn exam-link-btn" href="${escapeHtml(safeUrl)}" target="_blank" rel="noopener noreferrer" aria-label="פתח דף קורס ב-SAP" title="פתח דף קורס ב-SAP">${ICONS.external}</a>`
+						: ""
+				}
+			</div>
+			<h4 class="exam-card-title">${escapeHtml(courseDisplay)}</h4>
+			<div class="exam-card-meta">
+				<span class="exam-rel ${urgency} tnum">${escapeHtml(relText)}</span>
+				<span class="exam-date-inline tnum"><bdi class="nowrap">${escapeHtml(formatExamDateShort(exam.examDate))}</bdi>${timeRange ? ` • <bdi class="nowrap">${escapeHtml(timeRange)}</bdi>` : ""}</span>
+			</div>
+			${exam.notes ? `<div class="exam-card-notes">${escapeHtml(exam.notes)}</div>` : ""}
+		</article>
+	`;
+}
+
+export function renderUpcomingExamsStrip(state, coursesMap, now) {
+	const exams = state.data?.exams ?? [];
+	if (exams.length === 0) return "";
+	const todayKey = getLocalTodayDateKey(now);
+	const upcomingAll = exams.filter((e) => isExamUpcoming(e, todayKey));
+	if (upcomingAll.length === 0) return "";
+
+	const hasMoedB = upcomingAll.some((e) => e.kind === "FB");
+	const visibleExams = state.overviewShowMoedB
+		? upcomingAll
+		: upcomingAll.filter((e) => e.kind !== "FB");
+	const list = visibleExams.length > 0 ? visibleExams : upcomingAll;
+
+	return `
+		<section class="card-slick overview-exams-card" aria-label="מועדי בחינות קרובים">
+			<div class="overview-exams-header">
+				<div class="overview-exams-title-wrap">
+					<span class="overview-exams-icon">${ICONS.exam}</span>
+					<h2 class="overview-exams-title">מבחנים קרובים</h2>
+					<span class="bucket-count tnum">${list.length}</span>
+				</div>
+				<div class="overview-exams-actions">
+					${
+						hasMoedB
+							? `<button type="button" id="toggle-overview-moedb" class="filter-chip ${state.overviewShowMoedB ? "active" : ""}" aria-pressed="${Boolean(state.overviewShowMoedB)}">${state.overviewShowMoedB ? "הסתר מועדי ב׳" : "הצג מועדי ב׳"}</button>`
+							: ""
+					}
+					<button type="button" class="btn btn-ghost btn-xs" data-nav="calendar">ללוח השנה</button>
+				</div>
+			</div>
+			<div class="overview-exams-grid">
+				${list
+					.slice(0, 8)
+					.map((exam) => {
+						const parts = getExamDayParts(exam.examDate);
+						const courseDisplay = getExamCourseDisplay(exam, coursesMap);
+						const relText = formatExamCountdownText(exam.examDate, now);
+						const diffDays = getExamDaysDiff(exam.examDate, now);
+						const urgency = diffDays !== null ? (diffDays <= 7 ? "danger" : diffDays <= 21 ? "warn" : "") : "";
+						const timeRange = formatExamTimeRange(exam);
+						return `
+							<button
+								type="button"
+								class="overview-exam-item ${exam.kind === "FB" ? "is-moed-b" : ""} ${urgency ? `urgency-${urgency}` : ""}"
+								data-jump-exam-uid="${escapeHtml(exam.uid)}"
+								data-jump-exam-date="${escapeHtml(exam.examDate)}"
+							>
+								<div class="exam-date-tile" aria-hidden="true">
+									<span class="exam-date-tile-day tnum">${escapeHtml(parts.day)}</span>
+									<span class="exam-date-tile-month">${escapeHtml(parts.monthShort)}</span>
+								</div>
+								<div class="overview-exam-body">
+									<div class="overview-exam-top">
+										<span class="exam-kind-tag ${exam.kind === "FB" ? "is-moed-b" : ""}">${escapeHtml(exam.label)}</span>
+										<span class="overview-exam-rel ${urgency} tnum">${escapeHtml(relText)}</span>
+									</div>
+									<div class="overview-exam-course" title="${escapeHtml(courseDisplay)}">${escapeHtml(courseDisplay)}</div>
+									<div class="overview-exam-sub tnum">${escapeHtml(parts.weekdayShort)}${timeRange ? ` • ${escapeHtml(timeRange)}` : ""}</div>
+								</div>
+							</button>
+						`;
+					})
+					.join("")}
+			</div>
+		</section>
+	`;
 }
 
 export function collectSortedCourseNames(assignments, coursesList, coursesMap) {
@@ -372,6 +576,7 @@ export function renderAssignmentsContent(state) {
 				</div>
 			</div>
 		</div>
+		${renderUpcomingExamsStrip(state, coursesMap, now)}
 	`;
 
 	// Tabs
@@ -904,7 +1109,11 @@ export function renderStatusView(container, state) {
 					</div>
 					<div class="kv-row">
 						<span class="kv-key">נתונים בענן</span>
-						<span class="kv-val tnum">${data ? `${data.assignments.length} מטלות • ${data.grades.length} ציונים` : "—"}</span>
+						<span class="kv-val tnum">${data ? `${data.assignments.length} מטלות • ${(data.exams ?? []).length} מבחנים • ${data.grades.length} ציונים` : "—"}</span>
+					</div>
+					<div class="kv-row">
+						<span class="kv-key">מועדי בחינות (SAP)</span>
+						<span class="kv-val tnum">${renderExamSyncValue(data?.examSync)}</span>
 					</div>
 					<div class="kv-row">
 						<span class="kv-key">סנכרון ענן אוטונומי (מודל)</span>
@@ -914,6 +1123,10 @@ export function renderStatusView(container, state) {
 				<div class="sync-card-footer">
 					<div class="sync-card-buttons">
 						${renderGradesSyncButton(state)}
+						<button type="button" id="status-exams-refresh-btn" class="btn btn-sm" ${state.examsRefreshBusy ? "disabled" : ""}>
+							<span class="btn-icon ${state.examsRefreshBusy ? "spin" : ""}">${ICONS.refresh}</span>
+							<span>${state.examsRefreshBusy ? "מעדכן בחינות..." : "רענן בחינות"}</span>
+						</button>
 						<button type="button" id="status-refresh-btn" class="btn btn-sm">
 							${ICONS.refresh}
 							<span>רענן עכשיו</span>
@@ -1014,6 +1227,22 @@ export function renderStatusView(container, state) {
 			</div>
 		</section>
 	`;
+}
+
+function renderExamSyncValue(examSync) {
+	if (!examSync || !examSync.lastRunAt) {
+		return `<span style="color: var(--text-tertiary);">ממתין לסנכרון ראשוני</span>`;
+	}
+	const semMap = {200: "חורף", 201: "אביב", 202: "קיץ"};
+	const semText = examSync.peryr && examSync.perid ? `${semMap[examSync.perid] || examSync.perid} ${examSync.peryr}` : "";
+	const srcText = examSync.lastSource === "sap" ? "SAP OData" : examSync.lastSource === "catalog" ? "קטלוג ציבורי" : "";
+	const dotClass = examSync.lastOk === false ? "warn" : "ok";
+	const metaParts = [semText, srcText, formatPastRelativeTime(examSync.lastRunAt)].filter(Boolean);
+	const errHtml =
+		examSync.lastOk === false && examSync.lastError
+			? `<div class="source-err" style="margin-top: 2px;">שגיאה: ${escapeHtml(examSync.lastError)}</div>`
+			: "";
+	return `<span class="source-status-pill"><span class="status-dot ${dotClass}"></span>${escapeHtml(examSync.lastOk === false ? "שגיאה" : "פעיל")}</span> • ${escapeHtml(metaParts.join(" • "))}${errHtml}`;
 }
 
 function renderCloudSyncValue(cloudSync) {

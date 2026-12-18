@@ -160,3 +160,10 @@ Notifications fire automatically on:
 - `GET /api/dashboard` includes `gradesSyncRequest: { requestedAt, status, completedAt, result } | null`.
 - `POST /api/sync` returns `remoteCommands: [{ command: "sync_grades", requestedAt }]` alongside `pendingActions`.
 - On seeing `"sync_grades"`, the extension runs an on-demand read-only pull from `grades.technion.ac.il` + SAP OData (`Points` + `SmRelations` overlap detection), reports `{ command: "sync_grades", ok, gradedCourses, added, updated, error }` to `POST /api/commands/complete`, and immediately pushes the updated `grades` array back to `POST /api/sync`.
+
+## Upcoming Exam Dates (`exams`, `examSync`, & `POST /api/exams/refresh`)
+
+- The Worker fetches active-semester exam dates (`FI`/`FB` מועד א׳/ב׳ and `MI`/`M2`/`M3` בחנים) for the unique 8-digit course numbers present in `courses` and `assignments.course_num` directly from Technion's public read-only SAP OData API (`Z_CM_EV_CDIR_DATA_SRV/SmObjectSet?$expand=Exams`), falling back to the public `technion-sap-info-fetcher` `gh-pages` snapshot when SAP returns errors (e.g. scheduled RFC outages).
+- Results are cached in D1 (`exams` + `exam_sync_meta`), refreshed automatically on the 30-minute Cron Trigger (6h TTL when active courses are unchanged, 30m backoff on failure), lazily on `GET /api/dashboard`, after `POST /api/sync`, or manually via `POST /api/exams/refresh` (`{"force": true}`, 15s cooldown).
+- `GET /api/dashboard` includes `exams: [{ uid, courseNum, courseName, peryr, perid, kind, label, examDate, startTime, endTime, examAt, notes, url, updatedAt }]` and `examSync: { lastRunAt, lastOk, lastSource, lastError, lastCount, peryr, perid }`.
+
