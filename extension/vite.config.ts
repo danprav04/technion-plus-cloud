@@ -103,6 +103,21 @@ function copyPlugin(isProd: boolean) {
 				dest: "lib/pdfjs",
 				rename: {stripBase: true},
 			},
+			{
+				src: "node_modules/pdfjs-dist/standard_fonts/*",
+				dest: "lib/pdfjs/standard_fonts",
+				rename: {stripBase: true},
+			},
+			{
+				src: "node_modules/pdfjs-dist/cmaps/*",
+				dest: "lib/pdfjs/cmaps",
+				rename: {stripBase: true},
+			},
+			{
+				src: "node_modules/pdfjs-dist/iccs/*",
+				dest: "lib/pdfjs/iccs",
+				rename: {stripBase: true},
+			},
 		],
 	});
 }

@@ -6,7 +6,7 @@
 
 p,
 #current {
-	padding: 0 8px 8px;
+	padding: 0 12px 10px;
 	margin: 0;
 }
 
@@ -17,25 +17,26 @@ p,
 }
 
 h4 {
-	padding: 0 8px;
-	margin-bottom: 0;
-	margin-top: 8px;
-	font-size: 14px;
+	padding: 0 12px;
+	margin: 10px 0 4px;
+	font-size: 12.5px;
+	font-weight: 600;
+	color: var(--tpp-text);
 }
 
 h3 {
-	border-top: 1px solid #d7d7db;
-	background-color: #f9f9fa;
-	color: #0060df;
-	font-size: 12px;
-	font-weight: 400;
-	padding: 8px;
+	border-top: 1px solid var(--tpp-border);
+	background: var(--tpp-surface-subtle);
+	color: var(--tpp-text-secondary);
+	font-size: 11.5px;
+	font-weight: 600;
+	padding: 7px 12px;
 	text-align: right;
-	margin: 2px 0 5px 0;
+	margin: 4px 0 0;
 }
 
 small {
-	color: #38383d;
+	color: var(--tpp-text-muted);
 }
 
 #current span {
@@ -48,34 +49,43 @@ small {
 }
 
 #progress {
-	border-radius: 4px;
-	background-image: linear-gradient(#000, #222, #000);
-	font-size: 14px;
+	border-radius: 999px;
+	background: var(--tpp-surface-active);
+	font-size: 11.5px;
 	position: relative;
-	font-weight: bold;
+	font-weight: 600;
+	font-variant-numeric: tabular-nums;
 	direction: ltr;
-	color: #fff;
-	padding: 3px;
+	color: var(--tpp-text);
+	padding: 0;
+	height: 20px;
+	overflow: hidden;
+	border: 1px solid var(--tpp-border);
 }
 
 #progress::before {
-	background-image: linear-gradient(to right, var(--status-success), var(--status-successer), var(--status-success));
+	background: linear-gradient(90deg, var(--tpp-accent), #7c87e6, var(--tpp-accent));
 	background-size: 200%;
 	content: "";
 	display: block;
-	width: calc((var(--prog) / 100) * (100% - 6px));
-	height: calc(100% - 6px);
-	animation: prog linear 10s infinite !important;
-	border-radius: 1px;
+	width: calc(var(--prog) * 1%);
+	height: 100%;
+	animation: prog linear 4s infinite !important;
+	border-radius: 999px;
 	position: absolute;
+	left: 0;
+	top: 0;
 	z-index: 1;
+	transition: width 160ms var(--tpp-ease);
 }
 
 #progress span {
 	z-index: 2;
-	display: block;
+	display: flex;
+	align-items: center;
+	justify-content: center;
 	position: relative;
-	text-align: center;
+	height: 100%;
 	width: 100%;
 }
 
@@ -92,12 +102,11 @@ small {
 	display: grid;
 	grid-template-columns: 28px auto 24px;
 	align-items: center;
-	column-gap: 4px;
+	column-gap: 8px;
 }
 
 .list_item:not(:last-of-type) {
-	border-bottom: 1px solid;
-	border-image: linear-gradient(to right, transparent 10%, rgb(0, 0, 0, 0.12) 10% 90%, transparent 90%) 1;
+	border-bottom: 1px solid var(--tpp-border);
 }
 
 .list_item div {
@@ -109,14 +118,20 @@ small {
 .list_item .dl_from {
 	width: 16px;
 	height: 16px;
-	background-color: #eee;
-	padding: 4px;
-	border-radius: 50%;
+	background: #eef0f5;
+	padding: 5px;
+	border-radius: var(--tpp-radius-xs);
 }
 
 .list_item .remove {
 	cursor: pointer;
 	margin: 4px;
+	opacity: 0.7;
+	transition: opacity 120ms var(--tpp-ease);
+}
+
+.list_item .remove:hover {
+	opacity: 1;
 }
 
 #myform {
@@ -124,13 +139,14 @@ small {
 }
 
 #myform .submit {
-	font-size: 12px;
+	font-size: 11.5px;
+	padding: 6px 10px;
 }
 
 #myform #cancelAll.submit {
-	background-color: var(--status-danger);
+	background: var(--tpp-danger);
 }
 
 #myform #cancelAll.submit:hover {
-	background-color: var(--status-dangerer);
+	background: var(--tpp-danger-hover);
 }

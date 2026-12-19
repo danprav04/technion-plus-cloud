@@ -1,0 +1,233 @@
+<!doctype html>
+<html dir="rtl" lang="he">
+	<head>
+		<meta charset="utf-8" />
+		<title>המרת PDF כהה לבהיר (A4)</title>
+		<link rel="stylesheet" href="../css/general.css" type="text/css" />
+		<link rel="stylesheet" href="../css/pdf_inverter.css" type="text/css" />
+	</head>
+	<body>
+		<header>
+			<div class="mod_name">
+				<img src="../icons/pdf_invert.svg" alt="PDF" />
+				<span>המרת PDF כהה לבהיר (A4)</span>
+			</div>
+			<span>
+				<span class="TP_name">Technion<sup>++</sup></span>
+				<img src="../icons/technion_plus_plus/logo.svg" alt="טכניון++" />
+			</span>
+		</header>
+
+		<main class="pdf_main">
+			<section class="drop_card" id="dropzone" tabindex="0" role="button" aria-label="בחירת קובץ PDF">
+				<input type="file" id="pdf_file_input" accept="application/pdf,.pdf" hidden />
+				<div class="drop_icon">
+					<img src="../icons/pdf_invert.svg" alt="" />
+				</div>
+				<div class="drop_copy">
+					<h2 class="drop_title">גרור קובץ PDF במצב כהה או לחץ לבחירה</h2>
+					<p class="drop_subtitle">
+						עיבוד מקומי בדפדפן בלבד — הקובץ אינו מועלה לשום שרת. הופך רקע כהה ללבן נקי ומייצא ברזולוציית A4
+						גבוהה.
+					</p>
+				</div>
+				<button type="button" id="pick_file_btn" class="btn btn_primary">בחר קובץ PDF</button>
+			</section>
+
+			<div id="error_banner" class="alert alert_danger" role="alert" hidden></div>
+			<div id="light_hint_banner" class="alert alert_warn" role="status" hidden></div>
+
+			<section id="workspace" class="workspace" hidden>
+				<div class="file_bar">
+					<div class="file_meta">
+						<span class="file_badge">PDF</span>
+						<div class="file_details">
+							<div id="file_name" class="file_name"></div>
+							<div id="file_stats" class="file_stats"></div>
+						</div>
+					</div>
+					<div class="file_actions">
+						<button type="button" id="replace_file_btn" class="btn btn_secondary">החלף קובץ</button>
+						<button type="button" id="clear_file_btn" class="btn btn_ghost">נקה</button>
+					</div>
+				</div>
+
+				<div class="workspace_grid">
+					<aside class="controls_panel">
+						<div class="control_group">
+							<div class="control_label">מצב היפוך</div>
+							<div class="segmented" role="radiogroup" aria-label="מצב היפוך">
+								<label class="seg_option">
+									<input type="radio" name="invert_mode" value="smart" checked />
+									<span>חכם (שימור צבעים)</span>
+								</label>
+								<label class="seg_option">
+									<input type="radio" name="invert_mode" value="classic" />
+									<span>היפוך מלא</span>
+								</label>
+								<label class="seg_option">
+									<input type="radio" name="invert_mode" value="grayscale" />
+									<span>שחור-לבן</span>
+								</label>
+							</div>
+							<p class="control_hint">
+								מצב חכם שומר על צבעי עטים והדגשות (אדום, כחול, ירוק) והופך רק את הבהירות.
+							</p>
+						</div>
+
+						<div class="control_row">
+							<div class="control_group">
+								<label class="control_label" for="dpi_select">רזולוציית A4</label>
+								<select id="dpi_select">
+									<option value="150">150 DPI — מהיר</option>
+									<option value="200">200 DPI — מאוזן</option>
+									<option value="300" selected>300 DPI — גבוהה (מומלץ)</option>
+									<option value="400">400 DPI — אולטרה</option>
+								</select>
+							</div>
+							<div class="control_group">
+								<label class="control_label" for="orientation_select">כיוון דף</label>
+								<select id="orientation_select">
+									<option value="auto" selected>אוטומטי (לפי הדף)</option>
+									<option value="portrait">לאורך (Portrait)</option>
+									<option value="landscape">לרוחב (Landscape)</option>
+								</select>
+							</div>
+						</div>
+
+						<div class="resolution_pill">
+							<span>גודל פלט לדף:</span>
+							<span id="resolution_readout" class="mono_num" dir="ltr">2480 × 3508 px</span>
+						</div>
+
+						<div class="control_row">
+							<div class="control_group">
+								<label class="control_label" for="margin_select">שוליים לבנים</label>
+								<select id="margin_select">
+									<option value="0" selected>ללא (0 מ"מ)</option>
+									<option value="6">קטנים (6 מ"מ)</option>
+									<option value="12">רגילים (12 מ"מ)</option>
+								</select>
+							</div>
+							<div class="control_group">
+								<label class="control_label" for="format_select">דחיסת תמונה</label>
+								<select id="format_select">
+									<option value="jpeg" selected>JPEG איכותי (מהיר)</option>
+									<option value="lossless">ללא איבוד (Lossless)</option>
+								</select>
+							</div>
+						</div>
+
+						<div class="control_group">
+							<div class="slider_header">
+								<label class="control_label" for="white_clip_slider">הלבנת רקע (ניקוי אפור)</label>
+								<span id="white_clip_value" class="mono_num">14%</span>
+							</div>
+							<input type="range" id="white_clip_slider" min="0" max="35" step="1" value="14" />
+							<p class="control_hint">
+								הופך רקעים אפורים כהים (כמו מצב לילה בטאבלטים) ללבן טהור #FFFFFF לחיסכון בדיו.
+							</p>
+						</div>
+
+						<div class="control_group">
+							<label class="control_label" for="page_range_input">טווח דפים (אופציונלי)</label>
+							<input
+								type="text"
+								id="page_range_input"
+								dir="ltr"
+								placeholder="לדוגמה: 1-5, 8 (ריק = הכל)"
+								autocomplete="off"
+							/>
+							<div id="range_error" class="inline_error" hidden></div>
+						</div>
+
+						<div class="action_stack">
+							<button type="button" id="convert_btn" class="btn btn_primary btn_lg">
+								המר והורד PDF (A4)
+							</button>
+							<button type="button" id="cancel_btn" class="btn btn_danger" hidden>ביטול עיבוד</button>
+						</div>
+
+						<div id="progress_card" class="progress_card" hidden>
+							<div class="progress_header">
+								<span id="progress_label">מכין דפים...</span>
+								<span id="progress_percent" class="mono_num">0%</span>
+							</div>
+							<div class="progress_track">
+								<div id="progress_fill" class="progress_fill"></div>
+							</div>
+						</div>
+
+						<div id="result_card" class="result_card" hidden>
+							<div class="result_info">
+								<strong id="result_title">הקובץ מוכן</strong>
+								<span id="result_meta" class="mono_num"></span>
+							</div>
+							<a id="result_download_link" class="btn btn_secondary" download>הורד שוב</a>
+						</div>
+
+						<p class="raster_note">
+							כל דף מרונדר מחדש ברזולוציית A4 גבוהה, כך שקובץ הפלט הוא PDF מבוסס תמונה (לא טקסט ניתן
+							לחיפוש).
+						</p>
+					</aside>
+
+					<div class="preview_panel">
+						<div class="preview_toolbar">
+							<div class="pager">
+								<button
+									type="button"
+									id="prev_page_btn"
+									class="btn btn_secondary btn_sm"
+									aria-label="דף קודם"
+								>
+									הקודם
+								</button>
+								<span id="page_indicator" class="page_indicator mono_num">דף 1 מתוך 1</span>
+								<button
+									type="button"
+									id="next_page_btn"
+									class="btn btn_secondary btn_sm"
+									aria-label="דף הבא"
+								>
+									הבא
+								</button>
+							</div>
+							<div class="segmented segmented_sm" role="radiogroup" aria-label="מצב תצוגה מקדימה">
+								<label class="seg_option">
+									<input type="radio" name="preview_view" value="split" checked />
+									<span>לפני ואחרי</span>
+								</label>
+								<label class="seg_option">
+									<input type="radio" name="preview_view" value="after" />
+									<span>אחרי</span>
+								</label>
+								<label class="seg_option">
+									<input type="radio" name="preview_view" value="before" />
+									<span>לפני</span>
+								</label>
+							</div>
+						</div>
+
+						<div id="preview_stage" class="preview_stage view_split">
+							<figure class="preview_card" id="preview_before_card">
+								<figcaption>מקור (לפני)</figcaption>
+								<div class="canvas_frame canvas_frame_dark">
+									<canvas id="preview_before_canvas"></canvas>
+								</div>
+							</figure>
+							<figure class="preview_card" id="preview_after_card">
+								<figcaption>תוצאת A4 (אחרי)</figcaption>
+								<div class="canvas_frame canvas_frame_light">
+									<canvas id="preview_after_canvas"></canvas>
+								</div>
+							</figure>
+						</div>
+					</div>
+				</div>
+			</section>
+		</main>
+
+		<script type="module" src="../js/pdf_inverter.js"></script>
+	</body>
+</html>

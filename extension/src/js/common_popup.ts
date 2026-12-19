@@ -1,4 +1,4 @@
-import {parseHtmlSafely} from "./utils.js";
+import {parseHtmlSafely, resolveTheme} from "./utils.js";
 
 export class CommonPopup {
 	private readonly title: string;
@@ -6,6 +6,15 @@ export class CommonPopup {
 	constructor(title: string = "", css_list: string[] = [], context: string) {
 		this.title = title;
 		if (context === "ארגונית++") return;
+
+		void chrome.storage.local.get({theme: "auto"}).then((data) => {
+			resolveTheme(typeof data.theme === "string" ? data.theme : "auto");
+		});
+		chrome.storage.onChanged.addListener((changes, areaName) => {
+			if (areaName === "local" && changes.theme) {
+				resolveTheme(typeof changes.theme.newValue === "string" ? changes.theme.newValue : "auto");
+			}
+		});
 
 		void this.useTemplatesFile("popup", (documentContext: Document) => {
 			for (const item of css_list) {

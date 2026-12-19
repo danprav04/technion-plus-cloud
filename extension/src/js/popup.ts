@@ -58,9 +58,13 @@ async function setup() {
 	(document.getElementById("calculator") as HTMLAnchorElement).addEventListener("click", () =>
 		chrome.tabs.create({url: "../html/calculator.html"})
 	);
-	for (let i = 0; i < toolLinks.length; i++) {
-		if ([0, 4, 5, 7].includes(i)) continue; // 0 - release notes, 4 - Organiser, 5 - calculator, 7 - printer
-		toolLinks[i].addEventListener("click", () => (window.location.href = `../html/p_${toolLinks[i].id}.html`));
+	(document.getElementById("pdf_inverter") as HTMLAnchorElement).addEventListener("click", () =>
+		chrome.tabs.create({url: "../html/pdf_inverter.html"})
+	);
+	const customHandledIds = new Set(["release_notes", "organizer", "calculator", "gotoPrint", "pdf_inverter"]);
+	for (const link of toolLinks) {
+		if (!link.id || customHandledIds.has(link.id)) continue;
+		link.addEventListener("click", () => (window.location.href = `../html/p_${link.id}.html`));
 	}
 
 	const mainScreensLinks = document.querySelectorAll("#tools_and_links > div") as NodeListOf<HTMLDivElement>,

@@ -6,25 +6,26 @@
 }
 
 .drow:nth-of-type(odd) {
-	background-color: #f9f9fa;
+	background: var(--tpp-surface-subtle);
 }
 
 .drow.chosen {
-	background-color: rgb(69, 161, 255, 0.2);
+	background: var(--tpp-accent-soft);
 }
 
 .drow:nth-of-type(odd).chosen {
-	background-color: rgb(69, 161, 255, 0.6);
+	background: rgba(94, 106, 210, 0.18);
 }
 
 .drow:hover {
-	background-color: rgb(69, 161, 255, 0.9) !important;
+	background: var(--tpp-surface-raised) !important;
 	cursor: pointer;
 }
 
 .drow.blat {
-	background-color: var(--status-danger) !important;
-	transition: all 0.25s linear;
+	background: var(--tpp-danger-soft) !important;
+	color: var(--tpp-danger-text);
+	transition: all 180ms var(--tpp-ease);
 }
 
 .blat:hover {
@@ -34,39 +35,47 @@
 .dcell,
 .dcellM {
 	display: table-cell;
-	padding: 4px;
+	padding: 7px 6px;
+	border-bottom: 1px solid var(--tpp-border);
+	font-size: 12px;
+	vertical-align: middle;
 }
 
 .dcellM {
 	text-align: center;
+	font-weight: 600;
+	font-variant-numeric: tabular-nums;
+	color: var(--tpp-accent-text);
 }
 
 #captions {
 	display: table-row;
-	font-weight: 700;
+	font-weight: 600;
 	font-size: 11px;
-	color: #000f40;
-	background-image: linear-gradient(to bottom, #fff, #ededf0);
+	color: var(--tpp-text-secondary);
+	background: var(--tpp-surface-subtle);
 }
 
 #captions div {
 	display: table-cell;
-	border-bottom: 1px solid #000f40;
-	padding: 4px;
+	border-bottom: 1px solid var(--tpp-border-strong);
+	padding: 7px 6px;
 	vertical-align: middle;
 }
 
 #additional .settings {
-	padding: 6px 4px;
+	padding: 8px 12px;
+	border-top: 1px solid var(--tpp-border);
 }
 
 #notice {
-	font-size: 13px;
-	background-color: var(--status-warning);
-	border-radius: 4px;
-	color: var(--status-warninger);
-	margin: 8px 4px;
-	padding: 8px 4px;
+	font-size: 11.5px;
+	background: var(--tpp-accent-soft);
+	border: 1px solid var(--tpp-accent-border);
+	border-radius: var(--tpp-radius-sm);
+	color: var(--tpp-accent-text);
+	margin: 8px 10px;
+	padding: 7px 10px;
 }
 
 .setting label {
@@ -75,43 +84,48 @@
 
 .settings small {
 	display: block;
-	color: #737373;
+	color: var(--tpp-text-muted);
 	font-size: 11px;
+	margin-top: 2px;
 }
 
 .settings select {
-	border: 0;
+	border: 1px solid var(--tpp-border-strong);
+	border-radius: var(--tpp-radius-xs);
 	appearance: none;
-	color: #0c0c0d;
+	color: var(--tpp-text);
 	display: inline-block;
 	margin: 0;
-	padding: 0 0 0 14px;
-	font-family: "Segoe UI", arial, sans-serif;
+	padding: 3px 8px 3px 20px;
+	font-family: var(--tpp-font);
+	font-size: 11.5px;
 	float: left;
 	text-align: left;
 	direction: rtl;
-	background: url("../icons/arrowhead-down.svg") no-repeat 0 50%;
-	opacity: 0.7;
+	background: var(--tpp-surface-subtle) url("../icons/arrowhead-down.svg") no-repeat 5px 50% / 10px;
+	cursor: pointer;
 }
 
 .settings select:hover {
-	color: #003eaa;
-	opacity: 1;
-	cursor: pointer;
+	border-color: var(--tpp-accent-border);
+}
+
+[tplus="dm"] .settings select {
+	background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12' fill='none' stroke='%23a1a1aa' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 4.5l3 3 3-3'/%3E%3C/svg%3E");
 }
 
 #spinner:before {
 	content: "";
 	box-sizing: border-box;
-	width: 20px;
-	height: 20px;
+	width: 24px;
+	height: 24px;
 	position: absolute;
 	right: 50%;
-	margin: 20px -10px;
+	margin: 24px -12px;
 	border-radius: 50%;
-	border-top: 4px solid rgb(0, 120, 220, 1);
-	border-right: 4px solid rgb(0, 120, 220, 0);
-	animation: spinner 0.3s linear infinite;
+	border: 2.5px solid var(--tpp-border-strong);
+	border-top-color: var(--tpp-accent);
+	animation: spinner 0.65s linear infinite;
 }
 
 @keyframes spinner {
@@ -121,12 +135,12 @@
 }
 
 h3 {
-	border-top: 1px solid #d7d7db;
-	background-color: #f9f9fa;
-	color: #0060df;
-	font-size: 12px;
-	font-weight: 400;
-	padding: 8px;
+	border-top: 1px solid var(--tpp-border);
+	background: var(--tpp-surface-subtle);
+	color: var(--tpp-text-secondary);
+	font-size: 11.5px;
+	font-weight: 600;
+	padding: 7px 12px;
 	text-align: right;
-	margin: 2px 0 5px 0;
+	margin: 4px 0 0;
 }
