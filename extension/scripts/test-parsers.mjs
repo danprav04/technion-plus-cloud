@@ -80,7 +80,7 @@ const moodleAssignments = parseMoodleIcal(sampleMoodleIcal, {
 	maxDescriptionLength: 500,
 });
 
-assert.equal(moodleAssignments.length, 3);
+assert.equal(moodleAssignments.length, 4);
 assert.equal(moodleAssignments[0].uid, "moodle:123456");
 assert.equal(moodleAssignments[0].course, "מבני נתונים - חורף");
 assert.equal(moodleAssignments[0].courseNum, "234218");
@@ -99,9 +99,13 @@ assert.ok(moodleAssignments[1].description.endsWith("..."));
 assert.equal(moodleAssignments[1].done, false);
 assert.equal(moodleAssignments[1].pinned, true);
 
-assert.equal(moodleAssignments[2].uid, "moodle:123462");
-assert.equal(moodleAssignments[2].title, "Old pinned assignment");
-assert.equal(moodleAssignments[2].pinned, true);
+assert.equal(moodleAssignments[2].uid, "moodle:123461");
+assert.equal(moodleAssignments[2].title, "Old assignment");
+assert.equal(moodleAssignments[2].pinned, false);
+
+assert.equal(moodleAssignments[3].uid, "moodle:123462");
+assert.equal(moodleAssignments[3].title, "Old pinned assignment");
+assert.equal(moodleAssignments[3].pinned, true);
 
 const sampleCsIcal = [
 	"BEGIN:VCALENDAR",
@@ -154,16 +158,19 @@ const csResult = parseCsIcal(sampleCsIcal, {
 
 assert.equal(csResult.ok, true);
 if (csResult.ok) {
-	assert.equal(csResult.assignments.length, 2);
+	assert.equal(csResult.assignments.length, 3);
 	assert.equal(csResult.assignments[0].uid, "cs:5521");
 	assert.equal(csResult.assignments[0].title, "Wet HW 2");
 	assert.equal(csResult.assignments[0].course, "Data Structures");
 	assert.equal(csResult.assignments[0].courseNum, "234218");
 	assert.equal(csResult.assignments[0].done, true);
 	assert.equal(csResult.assignments[0].url, "https://webcourse.cs.technion.ac.il/234218/");
-	assert.equal(csResult.assignments[1].uid, "cs:5525");
-	assert.equal(csResult.assignments[1].title, "Old pinned HW");
-	assert.equal(csResult.assignments[1].pinned, true);
+	assert.equal(csResult.assignments[1].uid, "cs:5524");
+	assert.equal(csResult.assignments[1].title, "Old unpinned HW");
+	assert.equal(csResult.assignments[1].pinned, false);
+	assert.equal(csResult.assignments[2].uid, "cs:5525");
+	assert.equal(csResult.assignments[2].title, "Old pinned HW");
+	assert.equal(csResult.assignments[2].pinned, true);
 }
 
 const expiredCsResult = parseCsIcal(

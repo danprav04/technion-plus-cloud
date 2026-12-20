@@ -92,7 +92,7 @@ await calendar.progress(async () => {
 			`${timeMatch.Y}-${timeMatch.M}-${timeMatch.D}T${timeMatch.TH || 23}:${timeMatch.TM || 59}:00+03:00`
 		);
 		const isPinned = storageData.pinned_assignments.includes(eventID);
-		if ((!isPinned && dueDate.getTime() < currentTime) || dueDate.getTime() > currentTime + THIRTY_DAYS) continue;
+		if (dueDate.getTime() > currentTime + THIRTY_DAYS) continue;
 
 		if (eventSections[i].includes(".PHW")) {
 			if (dueDate.getTime() > currentTime) {

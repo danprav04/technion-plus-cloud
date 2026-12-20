@@ -871,14 +871,11 @@ export async function TE_updateInfo() {
 		webwork_cal_enabled: false,
 		webwork_cal_update: 0,
 		webwork_cal_courses: {},
-		user_agenda: {},
-		pinned_assignments: [],
 		videos_update: 0,
 	});
 
 	const THIRTY_DAYS = 2592e5,
 		EIGHT_HOURS = 288e5,
-		TWO_DAYS = 1728e5,
 		now = Date.now();
 	if (storageData.videos_update < now - THIRTY_DAYS) await TE_updateVideosInfo(now);
 
@@ -921,22 +918,6 @@ export async function TE_updateInfo() {
 
 	if (storageData.cs_cal_enabled && now - storageData.cs_cal_update > 1)
 		await TE_csCalendarCheck(storageData.uidn_arr, storageData.cs_cal_pass, storageData.cs_cal_seen);
-
-	const userAgenda = storageData.user_agenda;
-	const pinnedSet = new Set(storageData.pinned_assignments ?? []);
-	let hasChanged = false;
-	for (const key in userAgenda) {
-		const item = userAgenda[key];
-		if (!item) continue;
-		const eventId = parseInt(key, 10);
-		const isPinned = Boolean(item.pinned) || (!Number.isNaN(eventId) && pinnedSet.has(eventId));
-		const timestamp = item.timestamp;
-		if (!isPinned && timestamp > 0 && now - timestamp > TWO_DAYS) {
-			delete userAgenda[key];
-			hasChanged = true;
-		}
-	}
-	if (hasChanged) await TE_setStorage({user_agenda: userAgenda});
 }
 
 export async function TE_toggleBusAlert(busLine: string) {

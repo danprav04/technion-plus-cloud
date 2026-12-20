@@ -412,22 +412,26 @@ async function handleSync(request: Request, env: Env, ctx: ExecutionContext): Pr
 	}
 
 	// Delete rows of ok:true sources missing from payload (respect D1 100-param limit).
-	// Preserve pinned assignments for external feeds whose rolling windows drop overdue items.
+	// Preserve pinned and overdue assignments for external feeds whose rolling windows drop past items.
 	for (const [sys, uids] of uidsBySys.entries()) {
-		const preservePinned = sys !== "ua" ? " AND pinned = 0" : "";
+		const preserveClause = sys !== "ua" ? " AND pinned = 0 AND (due_at IS NULL OR due_at >= ?)" : "";
+		const preserveParams = sys !== "ua" ? [syncedAt] : [];
 		if (uids.length === 0) {
-			stmts.push(env.DB.prepare(`DELETE FROM assignments WHERE sys = ?${preservePinned}`).bind(sys));
+			stmts.push(
+				env.DB.prepare(`DELETE FROM assignments WHERE sys = ?${preserveClause}`).bind(sys, ...preserveParams)
+			);
 		} else if (uids.length <= 80) {
 			const placeholders = uids.map(() => "?").join(",");
 			stmts.push(
 				env.DB.prepare(
-					`DELETE FROM assignments WHERE sys = ?${preservePinned} AND uid NOT IN (${placeholders})`
-				).bind(sys, ...uids)
+					`DELETE FROM assignments WHERE sys = ?${preserveClause} AND uid NOT IN (${placeholders})`
+				).bind(sys, ...preserveParams, ...uids)
 			);
 		} else {
 			stmts.push(
-				env.DB.prepare(`DELETE FROM assignments WHERE sys = ?${preservePinned} AND updated_at < ?`).bind(
+				env.DB.prepare(`DELETE FROM assignments WHERE sys = ?${preserveClause} AND updated_at < ?`).bind(
 					sys,
+					...preserveParams,
 					syncedAt
 				)
 			);

@@ -19,7 +19,6 @@ import type {
 	PendingActionType,
 } from "./types";
 
-const ONE_DAY_MS = 864e5;
 const FETCH_TIMEOUT_MS = 15_000;
 const MOODLE_BASE_URL = "https://moodle26.technion.ac.il/calendar/export_execute.php";
 
@@ -102,7 +101,6 @@ export interface ParseMoodleCloudOptions {
 	courses: Record<string, string> | Map<string, string>;
 	filterToggles: MoodleFilterToggles;
 	pinnedIds?: Iterable<number>;
-	nowMs?: number;
 	maxDescriptionLength?: number;
 }
 
@@ -132,7 +130,6 @@ export function parseMoodleIcalCloud(rawIcal: string, options: ParseMoodleCloudO
 	const events = unfolded.split("BEGIN:VEVENT");
 	if (events.length <= 1) return [];
 
-	const nowMs = options.nowMs ?? Date.now();
 	const maxDescriptionLength = options.maxDescriptionLength ?? 500;
 	const pinnedSet = new Set<number>(options.pinnedIds ?? []);
 	const coursesLookup = buildCourseNameLookup(options.courses);
@@ -183,7 +180,7 @@ export function parseMoodleIcalCloud(rawIcal: string, options: ParseMoodleCloudO
 			.replace(/([0-9]{4})([0-9]{2})([0-9]{2})/g, "$1-$2-$3")
 			.trim()}T${eventTimeStr.trim()}`;
 		const dueMs = new Date(eventDateAndTimeStr).getTime();
-		if (Number.isNaN(dueMs) || (!pinnedSet.has(eventId) && dueMs < nowMs - ONE_DAY_MS)) continue;
+		if (Number.isNaN(dueMs)) continue;
 
 		const catInfo = parseMoodleCategory(categoriesPart.split("\n")[0]);
 		const courseNum = catInfo.courseNum;
@@ -442,7 +439,6 @@ export async function syncMoodleFromCloud(
 		courses: coursesLookup,
 		filterToggles,
 		pinnedIds: pinnedMoodleIds,
-		nowMs: now,
 	});
 
 	const newlyAddedOpen: IncomingAssignment[] = [];
@@ -523,19 +519,23 @@ export async function syncMoodleFromCloud(
 	}
 
 	if (uids.length === 0) {
-		stmts.push(env.DB.prepare("DELETE FROM assignments WHERE sys = 'moodle' AND pinned = 0"));
+		stmts.push(
+			env.DB.prepare(
+				"DELETE FROM assignments WHERE sys = 'moodle' AND pinned = 0 AND (due_at IS NULL OR due_at >= ?)"
+			).bind(syncedAt)
+		);
 	} else if (uids.length <= 80) {
 		const placeholders = uids.map(() => "?").join(",");
 		stmts.push(
 			env.DB.prepare(
-				`DELETE FROM assignments WHERE sys = 'moodle' AND pinned = 0 AND uid NOT IN (${placeholders})`
-			).bind(...uids)
+				`DELETE FROM assignments WHERE sys = 'moodle' AND pinned = 0 AND (due_at IS NULL OR due_at >= ?) AND uid NOT IN (${placeholders})`
+			).bind(syncedAt, ...uids)
 		);
 	} else {
 		stmts.push(
-			env.DB.prepare("DELETE FROM assignments WHERE sys = 'moodle' AND pinned = 0 AND updated_at < ?").bind(
-				syncedAt
-			)
+			env.DB.prepare(
+				"DELETE FROM assignments WHERE sys = 'moodle' AND pinned = 0 AND (due_at IS NULL OR due_at >= ?) AND updated_at < ?"
+			).bind(syncedAt, syncedAt)
 		);
 	}
 

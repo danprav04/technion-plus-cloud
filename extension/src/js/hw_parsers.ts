@@ -33,7 +33,6 @@ export type ParseCsIcalOptions = {
 
 export type ParseCsIcalResult = {ok: true; assignments: CloudAssignment[]} | {ok: false; error: "expired"};
 
-const ONE_DAY_MS = 864e5;
 const THIRTY_DAYS_MS = 2592e6;
 
 /** Unfold RFC 5545 folded iCal lines. */
@@ -81,7 +80,6 @@ export function parseMoodleIcal(rawIcal: string, options: ParseMoodleIcalOptions
 	const events = unfolded.split("BEGIN:VEVENT");
 	if (events.length <= 1) return [];
 
-	const nowMs = options.nowMs ?? Date.now();
 	const maxDescriptionLength = options.maxDescriptionLength ?? 500;
 	const finishedSet = new Set(options.finishedIds);
 	const pinnedSet = new Set(options.pinnedIds);
@@ -133,7 +131,7 @@ export function parseMoodleIcal(rawIcal: string, options: ParseMoodleIcalOptions
 			.replace(/([0-9]{4})([0-9]{2})([0-9]{2})/g, "$1-$2-$3")
 			.trim()}T${eventTimeStr.trim()}`;
 		const dueMs = new Date(eventDateAndTimeStr).getTime();
-		if (Number.isNaN(dueMs) || (!pinnedSet.has(eventId) && dueMs < nowMs - ONE_DAY_MS)) continue;
+		if (Number.isNaN(dueMs)) continue;
 
 		const catInfo = parseMoodleCategory(categoriesPart.split("\n")[0]);
 		const courseNum = catInfo.courseNum;
@@ -220,12 +218,7 @@ export function parseCsIcal(rawIcal: string, options: ParseCsIcalOptions): Parse
 		const dueMs = new Date(
 			`${timeMatch.Y}-${timeMatch.M}-${timeMatch.D}T${timeMatch.TH || 23}:${timeMatch.TM || 59}:00+03:00`
 		).getTime();
-		if (
-			Number.isNaN(dueMs) ||
-			(!pinnedSet.has(eventId) && dueMs < currentTime) ||
-			dueMs > currentTime + THIRTY_DAYS_MS
-		)
-			continue;
+		if (Number.isNaN(dueMs) || dueMs > currentTime + THIRTY_DAYS_MS) continue;
 
 		if (section.includes(".PHW")) {
 			if (dueMs > currentTime) {

@@ -112,8 +112,6 @@ await calendar.progress(async () => {
 		});
 		return {new_list: [], finished_list: []};
 	}
-	const ONE_DAY = 864e5,
-		now = new Date();
 	const sapCachedNames: Record<string, string> = {};
 	for (const [k, v] of Object.entries(storageData.sap_course_names_cache ?? {})) {
 		if (v?.name && !isNumericCourseName(v.name)) sapCachedNames[k] = v.name;
@@ -166,8 +164,8 @@ await calendar.progress(async () => {
 			.replace(/([0-9]{4})([0-9]{2})([0-9]{2})/g, "$1-$2-$3")
 			.trim()}T${eventTimeStr.trim()}`;
 		const eventDate = new Date(eventDateAndTimeStr);
+		if (Number.isNaN(eventDate.getTime())) continue;
 		const isPinned = storageData.pinned_assignments.includes(eventID);
-		if (!isPinned && eventDate.getTime() < now.getTime() - ONE_DAY) continue;
 
 		const eventTimeFinal = eventDate.toLocaleString("he-IL", {
 			weekday: "long",
