@@ -133,7 +133,7 @@ export function parseMoodleIcal(rawIcal: string, options: ParseMoodleIcalOptions
 			.replace(/([0-9]{4})([0-9]{2})([0-9]{2})/g, "$1-$2-$3")
 			.trim()}T${eventTimeStr.trim()}`;
 		const dueMs = new Date(eventDateAndTimeStr).getTime();
-		if (Number.isNaN(dueMs) || dueMs < nowMs - ONE_DAY_MS) continue;
+		if (Number.isNaN(dueMs) || (!pinnedSet.has(eventId) && dueMs < nowMs - ONE_DAY_MS)) continue;
 
 		const catInfo = parseMoodleCategory(categoriesPart.split("\n")[0]);
 		const courseNum = catInfo.courseNum;
@@ -220,7 +220,12 @@ export function parseCsIcal(rawIcal: string, options: ParseCsIcalOptions): Parse
 		const dueMs = new Date(
 			`${timeMatch.Y}-${timeMatch.M}-${timeMatch.D}T${timeMatch.TH || 23}:${timeMatch.TM || 59}:00+03:00`
 		).getTime();
-		if (Number.isNaN(dueMs) || dueMs < currentTime || dueMs > currentTime + THIRTY_DAYS_MS) continue;
+		if (
+			Number.isNaN(dueMs) ||
+			(!pinnedSet.has(eventId) && dueMs < currentTime) ||
+			dueMs > currentTime + THIRTY_DAYS_MS
+		)
+			continue;
 
 		if (section.includes(".PHW")) {
 			if (dueMs > currentTime) {

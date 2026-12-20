@@ -872,6 +872,7 @@ export async function TE_updateInfo() {
 		webwork_cal_update: 0,
 		webwork_cal_courses: {},
 		user_agenda: {},
+		pinned_assignments: [],
 		videos_update: 0,
 	});
 
@@ -922,10 +923,15 @@ export async function TE_updateInfo() {
 		await TE_csCalendarCheck(storageData.uidn_arr, storageData.cs_cal_pass, storageData.cs_cal_seen);
 
 	const userAgenda = storageData.user_agenda;
+	const pinnedSet = new Set(storageData.pinned_assignments ?? []);
 	let hasChanged = false;
 	for (const key in userAgenda) {
-		const timestamp = userAgenda[key].timestamp;
-		if (timestamp > 0 && now - timestamp > TWO_DAYS) {
+		const item = userAgenda[key];
+		if (!item) continue;
+		const eventId = parseInt(key, 10);
+		const isPinned = Boolean(item.pinned) || (!Number.isNaN(eventId) && pinnedSet.has(eventId));
+		const timestamp = item.timestamp;
+		if (!isPinned && timestamp > 0 && now - timestamp > TWO_DAYS) {
 			delete userAgenda[key];
 			hasChanged = true;
 		}

@@ -91,7 +91,8 @@ await calendar.progress(async () => {
 		const dueDate = new Date(
 			`${timeMatch.Y}-${timeMatch.M}-${timeMatch.D}T${timeMatch.TH || 23}:${timeMatch.TM || 59}:00+03:00`
 		);
-		if (dueDate.getTime() < currentTime || dueDate.getTime() > currentTime + THIRTY_DAYS) continue;
+		const isPinned = storageData.pinned_assignments.includes(eventID);
+		if ((!isPinned && dueDate.getTime() < currentTime) || dueDate.getTime() > currentTime + THIRTY_DAYS) continue;
 
 		if (eventSections[i].includes(".PHW")) {
 			if (dueDate.getTime() > currentTime) {
@@ -140,7 +141,7 @@ await calendar.progress(async () => {
 			sys: "cs",
 			course: "",
 			done: finishedEh,
-			pinned: storageData.pinned_assignments.includes(eventID),
+			pinned: isPinned,
 		};
 		pendingEntries.push({assignment: Assignment, rawDesc, courseNum});
 		if (finishedEh) finishedList.push(Assignment);

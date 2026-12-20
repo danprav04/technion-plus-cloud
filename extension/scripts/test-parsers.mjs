@@ -60,19 +60,27 @@ const sampleMoodleIcal = [
 	"DTSTART:20261214T100000Z",
 	"CATEGORIES:234218.2026.200",
 	"END:VEVENT",
+	"BEGIN:VEVENT",
+	"UID:123462@moodle26.technion.ac.il",
+	"SUMMARY:Old pinned assignment",
+	"DESCRIPTION:Older than 1 day but pinned",
+	"CLASS:public",
+	"DTSTART:20261214T100000Z",
+	"CATEGORIES:234218.2026.200",
+	"END:VEVENT",
 	"END:VCALENDAR",
 ].join("\r\n");
 
 const moodleAssignments = parseMoodleIcal(sampleMoodleIcal, {
 	courses: {"234218": "מבני נתונים", "104031": "אינפי 1מ'"},
 	finishedIds: [123456],
-	pinnedIds: [123457],
+	pinnedIds: [123457, 123462],
 	filterToggles: {appeals: true, zooms: true, attendance: true, reserveDuty: true},
 	nowMs: NOW_MS,
 	maxDescriptionLength: 500,
 });
 
-assert.equal(moodleAssignments.length, 2);
+assert.equal(moodleAssignments.length, 3);
 assert.equal(moodleAssignments[0].uid, "moodle:123456");
 assert.equal(moodleAssignments[0].course, "מבני נתונים - חורף");
 assert.equal(moodleAssignments[0].courseNum, "234218");
@@ -90,6 +98,10 @@ assert.equal(moodleAssignments[1].description.length, 500);
 assert.ok(moodleAssignments[1].description.endsWith("..."));
 assert.equal(moodleAssignments[1].done, false);
 assert.equal(moodleAssignments[1].pinned, true);
+
+assert.equal(moodleAssignments[2].uid, "moodle:123462");
+assert.equal(moodleAssignments[2].title, "Old pinned assignment");
+assert.equal(moodleAssignments[2].pinned, true);
 
 const sampleCsIcal = [
 	"BEGIN:VCALENDAR",
@@ -119,24 +131,39 @@ const sampleCsIcal = [
 	"DESCRIPTION;LANGUAGE=en-US:Data Structures",
 	"DTSTART:20261228T090000",
 	"END:VEVENT",
+	"BEGIN:VEVENT",
+	"UID:234218.202601.HW5524@grades.cs.technion.ac.il",
+	"SUMMARY;LANGUAGE=en-US:Old unpinned HW (234218)",
+	"DESCRIPTION;LANGUAGE=en-US:Data Structures",
+	"DTSTART:20261214T235900",
+	"END:VEVENT",
+	"BEGIN:VEVENT",
+	"UID:234218.202601.HW5525@grades.cs.technion.ac.il",
+	"SUMMARY;LANGUAGE=en-US:Old pinned HW (234218)",
+	"DESCRIPTION;LANGUAGE=en-US:Data Structures",
+	"DTSTART:20261214T235900",
+	"END:VEVENT",
 	"END:VCALENDAR",
 ].join("\r\n");
 
 const csResult = parseCsIcal(sampleCsIcal, {
 	finishedIds: [5521],
-	pinnedIds: [],
+	pinnedIds: [5525],
 	nowMs: NOW_MS,
 });
 
 assert.equal(csResult.ok, true);
 if (csResult.ok) {
-	assert.equal(csResult.assignments.length, 1);
+	assert.equal(csResult.assignments.length, 2);
 	assert.equal(csResult.assignments[0].uid, "cs:5521");
 	assert.equal(csResult.assignments[0].title, "Wet HW 2");
 	assert.equal(csResult.assignments[0].course, "Data Structures");
 	assert.equal(csResult.assignments[0].courseNum, "234218");
 	assert.equal(csResult.assignments[0].done, true);
 	assert.equal(csResult.assignments[0].url, "https://webcourse.cs.technion.ac.il/234218/");
+	assert.equal(csResult.assignments[1].uid, "cs:5525");
+	assert.equal(csResult.assignments[1].title, "Old pinned HW");
+	assert.equal(csResult.assignments[1].pinned, true);
 }
 
 const expiredCsResult = parseCsIcal(

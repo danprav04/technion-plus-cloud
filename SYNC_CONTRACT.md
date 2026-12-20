@@ -69,7 +69,9 @@ Request body (JSON, max 1 MB):
 Server semantics (do everything in one `D1.batch` where possible):
 
 1. For each source `s` with `sources[s].ok === true`: upsert every assignment with `sys === s`, then delete
-   rows of `sys === s` whose `uid` was not in the payload (source is authoritative).
+   rows of `sys === s` whose `uid` was not in the payload (source is authoritative), **except** rows with
+   `pinned = 1` for external feed sources (`moodle`, `cs`, `webwork`) which are preserved until unpinned so
+   overdue pinned assignments never disappear when a feed's rolling window drops them.
    Sources with `ok:false` or absent → their rows are left untouched.
 2. Preserve `first_seen` on upsert (set only on insert). Set `updated_at = now`.
 3. If a **pending action** exists for a uid, the action's desired state wins over the incoming
@@ -151,7 +153,7 @@ Notifications fire automatically on:
 - `POST /api/sync` accepts an optional `feeds` field:
   - `feeds.moodle = {"calProp":"userid=...&authtoken=...","filterToggles":{...}}` — strictly validated against `/^userid=\d+&authtoken=[a-zA-Z0-9_-]{8,128}$/` (SSRF-safe, read-only Moodle iCal token only), encrypted with AES-256-GCM using Worker secret `FEED_ENCRYPTION_KEY`, and stored in `cloud_feeds`.
   - `feeds.moodle = null` — deletes the stored encrypted feed immediately.
-- `POST /api/sync/cloud` (Bearer or CSRF-checked session cookie; 60s cooldown unless `{"force":true}`) and the 30-minute Cron Trigger decrypt `calProp`, fetch `moodle26.technion.ac.il/calendar/export_execute.php?...` directly from Cloudflare, upsert Moodle assignments while preserving existing `done`/`pinned` and pending actions, leave other sources (e.g. WeBWorK) untouched, and fire Web Push alerts for new assignments.
+- `POST /api/sync/cloud` (Bearer or CSRF-checked session cookie; 60s cooldown unless `{"force":true}`) and the 30-minute Cron Trigger decrypt `calProp`, fetch `moodle26.technion.ac.il/calendar/export_execute.php?...` directly from Cloudflare, upsert Moodle assignments while preserving existing `done`/`pinned` and pending actions (retaining pinned Moodle rows even past 24h or after leaving the feed window), leave other sources (e.g. WeBWorK) untouched, and fire Web Push alerts for new assignments.
 - `GET /api/dashboard` includes read-only `cloudSync: { moodleConfigured, lastRunAt, lastOk, lastError, lastCount }` (never exposing tokens or ciphertext).
 
 ## On-Demand Remote Grades Pull (`/api/grades/request-sync` & `/api/commands/complete`)

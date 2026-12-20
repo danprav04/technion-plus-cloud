@@ -166,7 +166,8 @@ await calendar.progress(async () => {
 			.replace(/([0-9]{4})([0-9]{2})([0-9]{2})/g, "$1-$2-$3")
 			.trim()}T${eventTimeStr.trim()}`;
 		const eventDate = new Date(eventDateAndTimeStr);
-		if (eventDate.getTime() < now.getTime() - ONE_DAY) continue;
+		const isPinned = storageData.pinned_assignments.includes(eventID);
+		if (!isPinned && eventDate.getTime() < now.getTime() - ONE_DAY) continue;
 
 		const eventTimeFinal = eventDate.toLocaleString("he-IL", {
 			weekday: "long",
@@ -204,7 +205,7 @@ await calendar.progress(async () => {
 			timestamp: eventDate.getTime(),
 			sys: "moodle",
 			done: finishedEh,
-			pinned: storageData.pinned_assignments.includes(eventID),
+			pinned: isPinned,
 		};
 		pendingEntries.push({
 			assignment: event,

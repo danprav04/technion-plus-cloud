@@ -411,17 +411,26 @@ async function handleSync(request: Request, env: Env, ctx: ExecutionContext): Pr
 		);
 	}
 
-	// Delete rows of ok:true sources missing from payload (respect D1 100-param limit)
+	// Delete rows of ok:true sources missing from payload (respect D1 100-param limit).
+	// Preserve pinned assignments for external feeds whose rolling windows drop overdue items.
 	for (const [sys, uids] of uidsBySys.entries()) {
+		const preservePinned = sys !== "ua" ? " AND pinned = 0" : "";
 		if (uids.length === 0) {
-			stmts.push(env.DB.prepare("DELETE FROM assignments WHERE sys = ?").bind(sys));
+			stmts.push(env.DB.prepare(`DELETE FROM assignments WHERE sys = ?${preservePinned}`).bind(sys));
 		} else if (uids.length <= 80) {
 			const placeholders = uids.map(() => "?").join(",");
 			stmts.push(
-				env.DB.prepare(`DELETE FROM assignments WHERE sys = ? AND uid NOT IN (${placeholders})`).bind(sys, ...uids)
+				env.DB.prepare(
+					`DELETE FROM assignments WHERE sys = ?${preservePinned} AND uid NOT IN (${placeholders})`
+				).bind(sys, ...uids)
 			);
 		} else {
-			stmts.push(env.DB.prepare("DELETE FROM assignments WHERE sys = ? AND updated_at < ?").bind(sys, syncedAt));
+			stmts.push(
+				env.DB.prepare(`DELETE FROM assignments WHERE sys = ?${preservePinned} AND updated_at < ?`).bind(
+					sys,
+					syncedAt
+				)
+			);
 		}
 	}
 

@@ -101,6 +101,7 @@ function unescapeIcalText(value: string): string {
 export interface ParseMoodleCloudOptions {
 	courses: Record<string, string> | Map<string, string>;
 	filterToggles: MoodleFilterToggles;
+	pinnedIds?: Iterable<number>;
 	nowMs?: number;
 	maxDescriptionLength?: number;
 }
@@ -133,6 +134,7 @@ export function parseMoodleIcalCloud(rawIcal: string, options: ParseMoodleCloudO
 
 	const nowMs = options.nowMs ?? Date.now();
 	const maxDescriptionLength = options.maxDescriptionLength ?? 500;
+	const pinnedSet = new Set<number>(options.pinnedIds ?? []);
 	const coursesLookup = buildCourseNameLookup(options.courses);
 	const byUid = new Map<string, IncomingAssignment>();
 
@@ -181,7 +183,7 @@ export function parseMoodleIcalCloud(rawIcal: string, options: ParseMoodleCloudO
 			.replace(/([0-9]{4})([0-9]{2})([0-9]{2})/g, "$1-$2-$3")
 			.trim()}T${eventTimeStr.trim()}`;
 		const dueMs = new Date(eventDateAndTimeStr).getTime();
-		if (Number.isNaN(dueMs) || dueMs < nowMs - ONE_DAY_MS) continue;
+		if (Number.isNaN(dueMs) || (!pinnedSet.has(eventId) && dueMs < nowMs - ONE_DAY_MS)) continue;
 
 		const catInfo = parseMoodleCategory(categoriesPart.split("\n")[0]);
 		const courseNum = catInfo.courseNum;
@@ -215,7 +217,7 @@ export function parseMoodleIcalCloud(rawIcal: string, options: ParseMoodleCloudO
 			courseNum,
 			dueAt: dueMs,
 			done: false,
-			pinned: false,
+			pinned: pinnedSet.has(eventId),
 			url,
 		});
 	}
@@ -421,9 +423,25 @@ export async function syncMoodleFromCloud(
 		}
 	}
 
+	const pinnedMoodleIds = new Set<number>();
+	for (const [uid, st] of existingMoodleMap.entries()) {
+		const pending = pendingOverrides.get(uid);
+		if (pending?.pinned ?? st.pinned) {
+			const id = parseInt(uid.slice("moodle:".length), 10);
+			if (!Number.isNaN(id)) pinnedMoodleIds.add(id);
+		}
+	}
+	for (const [uid, pending] of pendingOverrides.entries()) {
+		if (pending.pinned) {
+			const id = parseInt(uid.slice("moodle:".length), 10);
+			if (!Number.isNaN(id)) pinnedMoodleIds.add(id);
+		}
+	}
+
 	const parsed = parseMoodleIcalCloud(rawIcal, {
 		courses: coursesLookup,
 		filterToggles,
+		pinnedIds: pinnedMoodleIds,
 		nowMs: now,
 	});
 
@@ -505,15 +523,19 @@ export async function syncMoodleFromCloud(
 	}
 
 	if (uids.length === 0) {
-		stmts.push(env.DB.prepare("DELETE FROM assignments WHERE sys = 'moodle'"));
+		stmts.push(env.DB.prepare("DELETE FROM assignments WHERE sys = 'moodle' AND pinned = 0"));
 	} else if (uids.length <= 80) {
 		const placeholders = uids.map(() => "?").join(",");
 		stmts.push(
-			env.DB.prepare(`DELETE FROM assignments WHERE sys = 'moodle' AND uid NOT IN (${placeholders})`).bind(...uids)
+			env.DB.prepare(
+				`DELETE FROM assignments WHERE sys = 'moodle' AND pinned = 0 AND uid NOT IN (${placeholders})`
+			).bind(...uids)
 		);
 	} else {
 		stmts.push(
-			env.DB.prepare("DELETE FROM assignments WHERE sys = 'moodle' AND updated_at < ?").bind(syncedAt)
+			env.DB.prepare("DELETE FROM assignments WHERE sys = 'moodle' AND pinned = 0 AND updated_at < ?").bind(
+				syncedAt
+			)
 		);
 	}
 
