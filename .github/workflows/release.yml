@@ -21,8 +21,6 @@ concurrency:
 jobs:
   pack-and-release:
     runs-on: ubuntu-latest
-    env:
-      KEY_FILE: ${{ runner.temp }}/crx-key.pem
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -39,6 +37,7 @@ jobs:
           CRX_PRIVATE_KEY: ${{ secrets.CRX_PRIVATE_KEY }}
         run: |
           set -euo pipefail
+          KEY_FILE="${RUNNER_TEMP}/crx-key.pem"
           if [ -z "${CRX_PRIVATE_KEY}" ]; then
             echo "::error::Missing required secret CRX_PRIVATE_KEY. Add a persistent RSA-2048 PEM private key at https://github.com/${GITHUB_REPOSITORY}/settings/secrets/actions/new so the Chrome Extension ID stays stable across releases."
             exit 1
@@ -138,7 +137,7 @@ jobs:
 
           EXT_ID="$(node .github/scripts/pack-crx3.mjs \
             --zip "${DIST}/${ZIP_NAME}" \
-            --key "${KEY_FILE}" \
+            --key "${RUNNER_TEMP}/crx-key.pem" \
             --out "${DIST}/${CRX_NAME}" \
             --xml-out "${DIST}/update.xml" \
             --version "${VERSION}" \
@@ -205,4 +204,4 @@ jobs:
 
       - name: Cleanup signing key
         if: always()
-        run: rm -f "${KEY_FILE}"
+        run: rm -f "${RUNNER_TEMP}/crx-key.pem"
