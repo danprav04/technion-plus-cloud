@@ -11,6 +11,13 @@ import {
 import {mapExamRow, syncCourseExams} from "./exams";
 import {storeMoodleFeed, syncMoodleFromCloud} from "./feeds";
 import {
+	buildScheduleDashboardPayload,
+	loadScheduleDashboard,
+	parseSchedulePrefsRow,
+	searchScheduleCatalog,
+	syncCourseSchedules,
+} from "./schedule";
+import {
 	getNotificationPrefs,
 	getVapidConfig,
 	handleScheduledDeadlines,
@@ -24,6 +31,8 @@ import type {
 	CalculatorCourse,
 	CloudFeedRow,
 	CourseItem,
+	CourseScheduleRow,
+	CourseTermRow,
 	Env,
 	ExamRow,
 	ExamSyncMetaRow,
@@ -37,6 +46,8 @@ import type {
 	PendingActionRow,
 	RemoteCommandItem,
 	RemoteCommandRow,
+	SchedulePrefsRow,
+	ScheduleSyncMetaRow,
 	SyncLogRow,
 } from "./types";
 import {
@@ -50,6 +61,7 @@ import {
 	validateCommandCompletePayload,
 	validatePushPrefsPayload,
 	validatePushTestPayload,
+	validateSchedulePrefsPayload,
 	validateSubscribePayload,
 	validateSyncPayload,
 	validateUnsubscribePayload,
@@ -554,6 +566,11 @@ async function handleSync(request: Request, env: Env, ctx: ExecutionContext): Pr
 			console.error("Post-sync exams refresh error:", err);
 		})
 	);
+	ctx.waitUntil(
+		syncCourseSchedules(env).catch((err) => {
+			console.error("Post-sync schedule refresh error:", err);
+		})
+	);
 
 	return jsonResponse({
 		ok: true,
@@ -619,6 +636,16 @@ async function handleDashboard(env: Env, ctx: ExecutionContext): Promise<Respons
 		env.DB.prepare(
 			"SELECT id, last_run_at, last_ok, last_source, last_error, last_count, course_sig, peryr, perid FROM exam_sync_meta WHERE id = 1"
 		),
+		env.DB.prepare(
+			"SELECT course_num, peryr, perid, course_name, points, faculty, notes, schedule_json, raw_meta_json, updated_at FROM course_schedules ORDER BY course_num ASC"
+		),
+		env.DB.prepare(
+			"SELECT id, last_run_at, last_ok, last_source, last_error, last_count, course_sig, peryr, perid, semester_start, semester_end, days_off_json FROM schedule_sync_meta WHERE id = 1"
+		),
+		env.DB.prepare(
+			"SELECT id, selected_groups_json, hidden_courses_json, manual_courses_json, updated_at FROM schedule_prefs WHERE id = 1"
+		),
+		env.DB.prepare("SELECT course_num, peryr, perid, source, last_seen_at FROM course_terms"),
 	]);
 
 	const assignmentRows = (results[0].results ?? []) as AssignmentRow[];
@@ -633,6 +660,10 @@ async function handleDashboard(env: Env, ctx: ExecutionContext): Promise<Respons
 	const gradesCmdRow = (results[6].results?.[0] as RemoteCommandRow | undefined) ?? null;
 	let examRows = (results[7].results ?? []) as ExamRow[];
 	let examMetaRow = (results[8].results?.[0] as ExamSyncMetaRow | undefined) ?? null;
+	let scheduleRows = (results[9].results ?? []) as CourseScheduleRow[];
+	let scheduleMetaRow = (results[10].results?.[0] as ScheduleSyncMetaRow | undefined) ?? null;
+	const schedulePrefsRow = (results[11].results?.[0] as SchedulePrefsRow | undefined) ?? null;
+	const courseTermRows = (results[12].results ?? []) as CourseTermRow[];
 
 	// Heal any numeric-only or missing course names in assignments, courses, and grades via SAP OData
 	let coursesLookup = buildCourseNameLookup(
@@ -774,6 +805,40 @@ async function handleDashboard(env: Env, ctx: ExecutionContext): Promise<Respons
 		);
 	}
 
+	if (scheduleMetaRow?.last_run_at === null || scheduleMetaRow?.last_run_at === undefined) {
+		try {
+			await syncCourseSchedules(env);
+			const refreshedSched = await env.DB.batch([
+				env.DB.prepare(
+					"SELECT course_num, peryr, perid, course_name, points, faculty, notes, schedule_json, raw_meta_json, updated_at FROM course_schedules ORDER BY course_num ASC"
+				),
+				env.DB.prepare(
+					"SELECT id, last_run_at, last_ok, last_source, last_error, last_count, course_sig, peryr, perid, semester_start, semester_end, days_off_json FROM schedule_sync_meta WHERE id = 1"
+				),
+			]);
+			scheduleRows = (refreshedSched[0].results ?? []) as CourseScheduleRow[];
+			scheduleMetaRow = (refreshedSched[1].results?.[0] as ScheduleSyncMetaRow | undefined) ?? null;
+		} catch (err) {
+			console.error("Initial schedule sync failed:", err);
+		}
+	} else {
+		ctx.waitUntil(
+			syncCourseSchedules(env).catch((err) => {
+				console.error("Background schedule sync failed:", err);
+			})
+		);
+	}
+
+	const schedule = buildScheduleDashboardPayload({
+		scheduleRows,
+		metaRow: scheduleMetaRow,
+		prefsRow: schedulePrefsRow,
+		courseRows: sanitizedCourses,
+		assignmentRows: assignmentRows.map((a) => ({course_num: a.course_num, due_at: a.due_at})),
+		courseTermRows,
+		gradeRows,
+	});
+
 	return jsonResponse({
 		ok: true,
 		serverTime: Date.now(),
@@ -782,6 +847,7 @@ async function handleDashboard(env: Env, ctx: ExecutionContext): Promise<Respons
 		grades: gradeRows.map(mapGradeRow),
 		exams: examRows.map(mapExamRow),
 		examSync: mapExamSyncSummary(examMetaRow),
+		schedule,
 		lastSync: syncLogRow
 			? {
 					at: syncLogRow.synced_at,
@@ -806,6 +872,16 @@ async function handleExamsRefresh(request: Request, env: Env): Promise<Response>
 		env.DB.prepare(
 			"SELECT id, last_run_at, last_ok, last_source, last_error, last_count, course_sig, peryr, perid FROM exam_sync_meta WHERE id = 1"
 		),
+		env.DB.prepare(
+			"SELECT course_num, peryr, perid, course_name, points, faculty, notes, schedule_json, raw_meta_json, updated_at FROM course_schedules ORDER BY course_num ASC"
+		),
+		env.DB.prepare(
+			"SELECT id, last_run_at, last_ok, last_source, last_error, last_count, course_sig, peryr, perid, semester_start, semester_end, days_off_json FROM schedule_sync_meta WHERE id = 1"
+		),
+		env.DB.prepare(
+			"SELECT id, selected_groups_json, hidden_courses_json, manual_courses_json, updated_at FROM schedule_prefs WHERE id = 1"
+		),
+		env.DB.prepare("SELECT course_num, peryr, perid, source, last_seen_at FROM course_terms"),
 	]);
 	const examRows = (refreshed[0].results ?? []) as ExamRow[];
 	const examMetaRow = (refreshed[1].results?.[0] as ExamSyncMetaRow | undefined) ?? null;
@@ -816,10 +892,75 @@ async function handleExamsRefresh(request: Request, env: Env): Promise<Response>
 	});
 }
 
+async function handleScheduleRefresh(request: Request, env: Env): Promise<Response> {
+	const rawBody = await readOptionalJsonBodyWithLimit(request);
+	const {force} = validateCloudSyncPayload(rawBody);
+	const syncResult = await syncCourseSchedules(env, {force});
+	const schedule = await loadScheduleDashboard(env);
+	return jsonResponse({
+		...syncResult,
+		schedule,
+	});
+}
+
+async function handleSchedulePrefs(request: Request, env: Env): Promise<Response> {
+	const rawBody = await readJsonBodyWithLimit(request);
+	const updates = validateSchedulePrefsPayload(rawBody);
+
+	const currentRow = await env.DB.prepare(
+		"SELECT id, selected_groups_json, hidden_courses_json, manual_courses_json, updated_at FROM schedule_prefs WHERE id = 1"
+	).first<SchedulePrefsRow>();
+	const current = parseSchedulePrefsRow(currentRow);
+
+	const nextSelected = updates.selectedGroups !== undefined ? updates.selectedGroups : current.selectedGroups;
+	const nextHidden = updates.hiddenCourses !== undefined ? updates.hiddenCourses : current.hiddenCourses;
+	const nextManual = updates.manualCourses !== undefined ? updates.manualCourses : current.manualCourses;
+	const now = Date.now();
+
+	await env.DB.prepare(
+		`INSERT INTO schedule_prefs (id, selected_groups_json, hidden_courses_json, manual_courses_json, updated_at)
+		 VALUES (1, ?, ?, ?, ?)
+		 ON CONFLICT(id) DO UPDATE SET
+			selected_groups_json = excluded.selected_groups_json,
+			hidden_courses_json = excluded.hidden_courses_json,
+			manual_courses_json = excluded.manual_courses_json,
+			updated_at = excluded.updated_at`
+	)
+		.bind(JSON.stringify(nextSelected), JSON.stringify(nextHidden), JSON.stringify(nextManual), now)
+		.run();
+
+	// If a new manual course was added and is not cached yet, fetch it right away from CheeseFork
+	const addedManual = nextManual.filter((n) => !current.manualCourses.includes(n));
+	if (addedManual.length > 0) {
+		await syncCourseSchedules(env, {force: true, bypassCooldown: true}).catch((err) => {
+			console.error("Failed refreshing schedule after manual course add:", err);
+		});
+	}
+
+	const schedule = await loadScheduleDashboard(env);
+	return jsonResponse({ok: true, schedule});
+}
+
+async function handleScheduleSearch(url: URL, env: Env): Promise<Response> {
+	const query = url.searchParams.get("q") ?? "";
+	const res = await searchScheduleCatalog(env, query);
+	if (!res.ok) {
+		return errorResponse(res.error, 502);
+	}
+	return jsonResponse(res);
+}
+
 async function handleCloudSync(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
 	const rawBody = await readOptionalJsonBodyWithLimit(request);
 	const {force} = validateCloudSyncPayload(rawBody);
 	const result = await syncMoodleFromCloud(env, ctx, {force, cooldownMs: 60_000});
+	if (result.ok && !result.skipped) {
+		ctx.waitUntil(
+			syncCourseSchedules(env).catch((err) => {
+				console.error("Post cloud-sync schedule refresh error:", err);
+			})
+		);
+	}
 	return jsonResponse(result);
 }
 
@@ -1127,6 +1268,15 @@ export default {
 			if (request.method === "POST" && path === "/api/exams/refresh") {
 				return await handleExamsRefresh(request, env);
 			}
+			if (request.method === "POST" && path === "/api/schedule/refresh") {
+				return await handleScheduleRefresh(request, env);
+			}
+			if (request.method === "POST" && path === "/api/schedule/prefs") {
+				return await handleSchedulePrefs(request, env);
+			}
+			if (request.method === "GET" && path === "/api/schedule/search") {
+				return await handleScheduleSearch(url, env);
+			}
 			if (request.method === "POST" && path === "/api/grades/request-sync") {
 				return await handleGradesRequestSync(env);
 			}
@@ -1173,6 +1323,11 @@ export default {
 					await syncCourseExams(env);
 				} catch (err) {
 					console.error("Scheduled course exams sync error:", err);
+				}
+				try {
+					await syncCourseSchedules(env);
+				} catch (err) {
+					console.error("Scheduled course schedule sync error:", err);
 				}
 				try {
 					await handleScheduledDeadlines(env);

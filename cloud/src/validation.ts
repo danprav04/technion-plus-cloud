@@ -10,6 +10,7 @@ import type {
 	MoodleFilterToggles,
 	PendingActionType,
 	RemoteCommandName,
+	SchedulePrefs,
 	SourcesMap,
 	SourceStatus,
 	SyncPayload,
@@ -606,4 +607,73 @@ export function validateCommandCompletePayload(raw: unknown): CommandCompletePay
 		...(updated !== undefined ? {updated} : {}),
 		error,
 	};
+}
+
+export function validateSchedulePrefsPayload(raw: unknown): Partial<SchedulePrefs> {
+	if (!isPlainObject(raw)) {
+		throw new ValidationError("body must be a JSON object");
+	}
+	const out: Partial<SchedulePrefs> = {};
+
+	if (raw.selectedGroups !== undefined) {
+		if (!isPlainObject(raw.selectedGroups)) {
+			throw new ValidationError("selectedGroups must be an object");
+		}
+		const courseEntries = Object.entries(raw.selectedGroups);
+		if (courseEntries.length > 60) {
+			throw new ValidationError("selectedGroups exceeds max courses limit");
+		}
+		const cleanSelected: SchedulePrefs["selectedGroups"] = {};
+		for (const [courseNumRaw, slotsVal] of courseEntries) {
+			const courseNum = courseNumRaw.trim();
+			if (!/^\d{8}$/.test(courseNum)) {
+				throw new ValidationError(`invalid courseNum in selectedGroups: ${courseNum}`);
+			}
+			if (!isPlainObject(slotsVal)) {
+				throw new ValidationError(`selectedGroups.${courseNum} must be an object`);
+			}
+			const cleanSlots: Record<string, number | "hidden"> = {};
+			const slotEntries = Object.entries(slotsVal);
+			if (slotEntries.length > 20) {
+				throw new ValidationError(`selectedGroups.${courseNum} exceeds max slots limit`);
+			}
+			for (const [slotKeyRaw, pickVal] of slotEntries) {
+				const slotKey = clampString(slotKeyRaw, 64);
+				if (!slotKey) continue;
+				if (pickVal === "hidden") {
+					cleanSlots[slotKey] = "hidden";
+				} else if (typeof pickVal === "number" && Number.isInteger(pickVal) && pickVal > 0 && pickVal <= 9999) {
+					cleanSlots[slotKey] = pickVal;
+				} else {
+					throw new ValidationError(`invalid group selection for ${courseNum}.${slotKey}`);
+				}
+			}
+			if (Object.keys(cleanSlots).length > 0) {
+				cleanSelected[courseNum] = cleanSlots;
+			}
+		}
+		out.selectedGroups = cleanSelected;
+	}
+
+	for (const key of ["hiddenCourses", "manualCourses"] as const) {
+		if (raw[key] !== undefined) {
+			if (!Array.isArray(raw[key])) {
+				throw new ValidationError(`${key} must be an array`);
+			}
+			if ((raw[key] as unknown[]).length > 60) {
+				throw new ValidationError(`${key} exceeds max length of 60`);
+			}
+			const unique = new Set<string>();
+			for (let i = 0; i < (raw[key] as unknown[]).length; i++) {
+				const item = (raw[key] as unknown[])[i];
+				if (typeof item !== "string" || !/^\d{8}$/.test(item.trim())) {
+					throw new ValidationError(`${key}[${i}] must be an 8-digit course number`);
+				}
+				unique.add(item.trim());
+			}
+			out[key] = Array.from(unique).sort();
+		}
+	}
+
+	return out;
 }

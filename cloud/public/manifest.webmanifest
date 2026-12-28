@@ -44,6 +44,19 @@
       ]
     },
     {
+      "name": "מערכת שעות",
+      "short_name": "מערכת",
+      "description": "מערכת שעות שבועית אוטומטית מ־Moodle ו־CheeseFork",
+      "url": "/?view=schedule",
+      "icons": [
+        {
+          "src": "/icons/icon-192.png",
+          "sizes": "192x192",
+          "type": "image/png"
+        }
+      ]
+    },
+    {
       "name": "לוח שנה",
       "short_name": "לוח שנה",
       "description": "צפייה במטלות בתצוגת חודש ושבוע",

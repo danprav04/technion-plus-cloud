@@ -14,9 +14,12 @@ import {
 	logoutSession,
 	postAssignmentAction,
 	refreshExams,
+	refreshSchedule,
 	requestGradesSync,
 	requestPersistentStorage,
 	restoreTokenFromIdb,
+	saveSchedulePrefs,
+	searchScheduleCatalog,
 	sendTestPush,
 	setThemePref,
 	setToken,
@@ -39,6 +42,15 @@ import {
 	stepCalendarPeriod,
 } from "./calendar.js";
 import {
+	bindScheduleHoverPreviews,
+	generateScheduleIcs,
+	renderScheduleShell,
+	renderScheduleView,
+	saveSchedulePresets,
+	updateInlineSearchDom,
+	updateScheduleSearchResultsDom,
+} from "./schedule.js";
+import {
 	buildCoursesLookup,
 	formatExamDateShort,
 	getCourseDisplay,
@@ -51,7 +63,7 @@ import {
 	renderStatusView,
 } from "./ui.js";
 
-const VALID_VIEWS = new Set(["assignments", "calendar", "grades", "status"]);
+const VALID_VIEWS = new Set(["assignments", "schedule", "calendar", "grades", "status"]);
 
 const state = {
 	view: "assignments",
@@ -72,6 +84,34 @@ const state = {
 	calUndatedOpen: false,
 	overviewShowMoedB: false,
 	examsRefreshBusy: false,
+	schedRefreshBusy: false,
+	schedSaveBusy: false,
+	schedMobileDay: null,
+	schedMobileShowGrid: false,
+	schedActiveCourseNum: null,
+	schedActiveSlotKey: null,
+	schedAltFreeOnly: false,
+	schedAltDayFilter: null,
+	schedDetailCourseNum: null,
+	schedAddModalOpen: false,
+	schedSearchQuery: "",
+	schedSearchResults: [],
+	schedSearchBusy: false,
+	schedSearchError: null,
+	schedSearchTimer: null,
+	schedInlineSearchQuery: "",
+	schedInlineSearchResults: [],
+	schedInlineSearchBusy: false,
+	schedInlineSearchError: null,
+	schedInlineSearchOpen: false,
+	schedInlineSearchTimer: null,
+	schedUndoStack: [],
+	schedPresets: [],
+	_schedPresetsKey: "",
+	_scheduleEvents: [],
+	_scheduleActiveFilteredUnits: [],
+	_scheduleActiveCourseNum: null,
+	_scheduleActiveSlotKey: null,
 	gradesScope: "all", // "all" | "selected"
 	selectedCourseOverrides: new Map(),
 	expandedUids: new Set(),
@@ -118,6 +158,7 @@ function ensureSessionCookieOnce(token) {
 
 const VIEW_TITLES = {
 	assignments: "מטלות",
+	schedule: "מערכת שעות",
 	calendar: "לוח שנה",
 	grades: "ציונים",
 	status: "סטטוס והגדרות",
@@ -268,6 +309,8 @@ function renderCurrentView() {
 	updateBannersAndChrome();
 	if (state.view === "assignments") {
 		renderAssignmentsContent(state);
+	} else if (state.view === "schedule") {
+		renderScheduleView(state);
 	} else if (state.view === "calendar") {
 		renderCalendarView(state);
 	} else if (state.view === "grades") {
@@ -592,6 +635,7 @@ function fuzzyScore(text, query) {
 function buildCommandResults(query) {
 	const actions = [
 		{type: "nav", view: "assignments", title: "עבור למטלות", sub: "תצוגת לוח זמנים"},
+		{type: "nav", view: "schedule", title: "עבור למערכת שעות", sub: "Moodle + CheeseFork אוטומטי"},
 		{type: "nav", view: "calendar", title: "עבור ללוח שנה", sub: "תצוגת חודש ושבוע"},
 		{type: "nav", view: "grades", title: "עבור לציונים", sub: "ממוצע אקדמי וגרף"},
 		{type: "nav", view: "status", title: "עבור לסטטוס והגדרות", sub: "סנכרון וערכת נושא"},
@@ -993,6 +1037,215 @@ async function handleRefreshExams() {
 		state.examsRefreshBusy = false;
 		renderCurrentView();
 	}
+}
+
+async function handleRefreshSchedule() {
+	if (state.schedRefreshBusy) return;
+	state.schedRefreshBusy = true;
+	renderCurrentView();
+	try {
+		const res = await refreshSchedule(true);
+		if (!state.data) state.data = {assignments: [], courses: [], grades: [], exams: []};
+		if (res?.schedule) state.data.schedule = res.schedule;
+		if (res?.ok) {
+			if (res.skipped && res.reason === "cooldown") {
+				showToast("מערכת השעות רועננה ממש לאחרונה");
+			} else {
+				const cnt = res.schedule?.courses?.length ?? res.count ?? 0;
+				showToast(`מערכת השעות עודכנה מ־CheeseFork (${cnt} קורסים)`);
+			}
+		} else {
+			showToast(res?.error ? `עדכון המערכת נכשל (${res.error})` : "עדכון המערכת נכשל");
+		}
+	} catch (err) {
+		showToast(err.message || "עדכון המערכת נכשל");
+	} finally {
+		state.schedRefreshBusy = false;
+		renderCurrentView();
+	}
+}
+
+function getCurrentSchedulePrefsClone() {
+	const raw = state.data?.schedule?.prefs ?? {selectedGroups: {}, hiddenCourses: [], manualCourses: []};
+	const selectedGroups = {};
+	for (const [cNum, slots] of Object.entries(raw.selectedGroups ?? {})) {
+		selectedGroups[cNum] = {...(slots || {})};
+	}
+	return {
+		selectedGroups,
+		hiddenCourses: [...(raw.hiddenCourses ?? [])],
+		manualCourses: [...(raw.manualCourses ?? [])],
+	};
+}
+
+async function applySchedulePrefsUpdate(mutator, {toastMsg = null, recordUndo = true, allowUndoToast = true, onSuccess = null} = {}) {
+	if (!state.data) return;
+	if (!state.data.schedule) {
+		state.data.schedule = {
+			peryr: null,
+			perid: null,
+			semesterStart: null,
+			semesterEnd: null,
+			daysOff: [],
+			courses: [],
+			prefs: {selectedGroups: {}, hiddenCourses: [], manualCourses: []},
+			sync: {},
+		};
+	}
+	const prevPrefs = getCurrentSchedulePrefsClone();
+	const nextPrefs = getCurrentSchedulePrefsClone();
+	mutator(nextPrefs);
+
+	if (JSON.stringify(prevPrefs) === JSON.stringify(nextPrefs)) {
+		return;
+	}
+
+	if (recordUndo) {
+		state.schedUndoStack = [...(state.schedUndoStack ?? []).slice(-24), prevPrefs];
+	}
+
+	// Optimistic 0ms update
+	state.data.schedule.prefs = nextPrefs;
+	state.schedSaveBusy = true;
+	renderCurrentView();
+
+	if (toastMsg) {
+		showToast(
+			toastMsg,
+			allowUndoToast && recordUndo
+				? {
+						actionLabel: "בטל",
+						onAction: () => undoLastScheduleChange(),
+					}
+				: {}
+		);
+	}
+
+	try {
+		const res = await saveSchedulePrefs(nextPrefs);
+		if (res?.schedule) {
+			state.data.schedule = res.schedule;
+		}
+		if (onSuccess) onSuccess(res?.schedule);
+	} catch (err) {
+		state.data.schedule.prefs = prevPrefs;
+		if (recordUndo && state.schedUndoStack.length > 0) {
+			state.schedUndoStack = state.schedUndoStack.slice(0, -1);
+		}
+		if (err instanceof ApiError && err.status === 401) {
+			state.isAuthenticatedSession = false;
+			state.sessionCookieEnsured = false;
+			await clearToken();
+			showLoginView(err.message);
+			return;
+		}
+		showToast(err.message || "שמירת השינוי במערכת נכשלה");
+	} finally {
+		state.schedSaveBusy = false;
+		renderCurrentView();
+	}
+}
+
+function undoLastScheduleChange() {
+	if (!state.schedUndoStack || state.schedUndoStack.length === 0) return;
+	const prevPrefs = state.schedUndoStack[state.schedUndoStack.length - 1];
+	state.schedUndoStack = state.schedUndoStack.slice(0, -1);
+	applySchedulePrefsUpdate(
+		(target) => {
+			target.selectedGroups = prevPrefs.selectedGroups;
+			target.hiddenCourses = prevPrefs.hiddenCourses;
+			target.manualCourses = prevPrefs.manualCourses;
+		},
+		{toastMsg: "השינוי בוטל", recordUndo: false, allowUndoToast: false}
+	);
+}
+
+function triggerInlineScheduleSearch(query) {
+	state.schedInlineSearchQuery = query;
+	state.schedInlineSearchError = null;
+	state.schedInlineSearchOpen = true;
+	if (state.schedInlineSearchTimer !== null) {
+		clearTimeout(state.schedInlineSearchTimer);
+		state.schedInlineSearchTimer = null;
+	}
+	if (query.trim().length < 2) {
+		state.schedInlineSearchResults = [];
+		state.schedInlineSearchBusy = false;
+		updateInlineSearchDom(state);
+		return;
+	}
+	state.schedInlineSearchBusy = true;
+	updateInlineSearchDom(state);
+	state.schedInlineSearchTimer = setTimeout(async () => {
+		state.schedInlineSearchTimer = null;
+		const reqQuery = query.trim();
+		try {
+			const res = await searchScheduleCatalog(reqQuery);
+			if (state.schedInlineSearchQuery.trim() !== reqQuery) return;
+			state.schedInlineSearchResults = Array.isArray(res?.results) ? res.results : [];
+		} catch (err) {
+			if (state.schedInlineSearchQuery.trim() !== reqQuery) return;
+			state.schedInlineSearchError = err.message || "החיפוש נכשל";
+			state.schedInlineSearchResults = [];
+		} finally {
+			if (state.schedInlineSearchQuery.trim() === reqQuery) {
+				state.schedInlineSearchBusy = false;
+				updateInlineSearchDom(state);
+			}
+		}
+	}, 220);
+}
+
+function triggerScheduleCatalogSearch(query) {
+	state.schedSearchQuery = query;
+	state.schedSearchError = null;
+	if (state.schedSearchTimer !== null) {
+		clearTimeout(state.schedSearchTimer);
+		state.schedSearchTimer = null;
+	}
+	if (query.trim().length < 2) {
+		state.schedSearchResults = [];
+		state.schedSearchBusy = false;
+		updateScheduleSearchResultsDom(state);
+		return;
+	}
+	state.schedSearchBusy = true;
+	updateScheduleSearchResultsDom(state);
+	state.schedSearchTimer = setTimeout(async () => {
+		state.schedSearchTimer = null;
+		const reqQuery = query.trim();
+		try {
+			const res = await searchScheduleCatalog(reqQuery);
+			if (state.schedSearchQuery.trim() !== reqQuery) return;
+			state.schedSearchResults = Array.isArray(res?.results) ? res.results : [];
+		} catch (err) {
+			if (state.schedSearchQuery.trim() !== reqQuery) return;
+			state.schedSearchError = err.message || "החיפוש נכשל";
+			state.schedSearchResults = [];
+		} finally {
+			if (state.schedSearchQuery.trim() === reqQuery) {
+				state.schedSearchBusy = false;
+				updateScheduleSearchResultsDom(state);
+			}
+		}
+	}, 240);
+}
+
+function downloadScheduleIcs() {
+	const events = state._scheduleEvents ?? [];
+	const sched = state.data?.schedule ?? null;
+	if (!sched || events.length === 0) return;
+	const icsContent = generateScheduleIcs(sched, events);
+	const blob = new Blob([icsContent], {type: "text/calendar;charset=utf-8"});
+	const url = URL.createObjectURL(blob);
+	const a = document.createElement("a");
+	a.href = url;
+	a.download = `technion-schedule-${sched.peryr || "current"}-${sched.perid || "term"}.ics`;
+	document.body.appendChild(a);
+	a.click();
+	a.remove();
+	setTimeout(() => URL.revokeObjectURL(url), 1000);
+	showToast("קובץ iCalendar ירד בהצלחה");
 }
 
 async function handleRequestGradesSync() {
@@ -1467,6 +1720,364 @@ function bindEvents() {
 		}
 	});
 
+	// Schedule view events
+	const schedView = document.getElementById("view-schedule");
+	bindScheduleHoverPreviews(schedView);
+
+	schedView.addEventListener("click", (e) => {
+		if (e.target.closest("#sched-refresh-btn") || e.target.closest("#sched-empty-refresh-btn")) {
+			handleRefreshSchedule();
+			return;
+		}
+		if (e.target.closest("#sched-export-ics-btn")) {
+			downloadScheduleIcs();
+			return;
+		}
+		if (e.target.closest("#sched-undo-btn") || e.target.closest("#sched-undo-toolbar-btn")) {
+			undoLastScheduleChange();
+			return;
+		}
+		if (e.target.closest("#sched-save-preset-btn")) {
+			const sched = state.data?.schedule;
+			if (!sched) return;
+			const currentList = state.schedPresets ?? [];
+			if (currentList.length >= 5) {
+				showToast("אפשר לשמור עד 5 גרסאות — מחקו אחת קודם");
+				return;
+			}
+			const defaultName = `גרסה ${currentList.length + 1}`;
+			const rawName = window.prompt("שם לגרסת המערכת (לדוגמה: ראשי, בלי חמישי):", defaultName);
+			if (rawName === null) return;
+			const name = rawName.trim().slice(0, 28) || defaultName;
+			const preset = {
+				id: `p_${Date.now()}`,
+				name,
+				prefs: getCurrentSchedulePrefsClone(),
+			};
+			const nextList = [...currentList, preset];
+			state.schedPresets = nextList;
+			saveSchedulePresets(sched.peryr, sched.perid, nextList);
+			showToast(`הגרסה "${name}" נשמרה`);
+			renderScheduleView(state);
+			return;
+		}
+		const loadPresetBtn = e.target.closest("[data-sched-load-preset]");
+		if (loadPresetBtn) {
+			const pid = loadPresetBtn.dataset.schedLoadPreset;
+			const preset = (state.schedPresets ?? []).find((p) => p.id === pid);
+			if (!preset?.prefs) return;
+			applySchedulePrefsUpdate(
+				(prefs) => {
+					prefs.selectedGroups = {};
+					for (const [k, v] of Object.entries(preset.prefs.selectedGroups ?? {})) {
+						prefs.selectedGroups[k] = {...(v || {})};
+					}
+					prefs.hiddenCourses = [...(preset.prefs.hiddenCourses ?? [])];
+					prefs.manualCourses = [...(preset.prefs.manualCourses ?? [])];
+				},
+				{toastMsg: `נטענה הגרסה "${preset.name}"`}
+			);
+			return;
+		}
+		const delPresetBtn = e.target.closest("[data-sched-del-preset]");
+		if (delPresetBtn) {
+			const sched = state.data?.schedule;
+			if (!sched) return;
+			const pid = delPresetBtn.dataset.schedDelPreset;
+			const nextList = (state.schedPresets ?? []).filter((p) => p.id !== pid);
+			state.schedPresets = nextList;
+			saveSchedulePresets(sched.peryr, sched.perid, nextList);
+			renderScheduleView(state);
+			return;
+		}
+		if (e.target.closest("#sched-auto-solve-btn")) {
+			applySchedulePrefsUpdate(
+				(prefs) => {
+					prefs.selectedGroups = {};
+				},
+				{toastMsg: "המערכת סודרה מחדש אוטומטית"}
+			);
+			return;
+		}
+		if (e.target.closest("#sched-add-course-btn") || e.target.closest("#sched-empty-add-btn")) {
+			state.schedAddModalOpen = true;
+			state.schedSearchError = null;
+			renderScheduleView(state);
+			setTimeout(() => document.getElementById("sched-add-search-input")?.focus(), 20);
+			return;
+		}
+		if (e.target.closest("#sched-add-close") || e.target.id === "sched-add-backdrop") {
+			state.schedAddModalOpen = false;
+			renderScheduleView(state);
+			return;
+		}
+		if (e.target.closest("#sched-detail-close") || e.target.id === "sched-detail-backdrop") {
+			state.schedDetailCourseNum = null;
+			renderScheduleView(state);
+			return;
+		}
+		if (e.target.closest("#sched-switcher-close")) {
+			state.schedActiveCourseNum = null;
+			state.schedActiveSlotKey = null;
+			state.schedAltFreeOnly = false;
+			state.schedAltDayFilter = null;
+			renderScheduleView(state);
+			return;
+		}
+		if (e.target.closest("#sched-inline-search-clear")) {
+			state.schedInlineSearchQuery = "";
+			state.schedInlineSearchResults = [];
+			state.schedInlineSearchOpen = false;
+			state.schedInlineSearchError = null;
+			const inp = document.getElementById("sched-inline-search");
+			if (inp) {
+				inp.value = "";
+				inp.focus();
+			}
+			updateInlineSearchDom(state);
+			return;
+		}
+		if (e.target.closest("#sched-mobile-toggle-grid")) {
+			state.schedMobileShowGrid = !state.schedMobileShowGrid;
+			renderScheduleView(state);
+			return;
+		}
+		const mobileDayBtn = e.target.closest("[data-sched-mobile-day]");
+		if (mobileDayBtn) {
+			state.schedMobileDay = Number(mobileDayBtn.dataset.schedMobileDay);
+			state.schedMobileShowGrid = false;
+			renderScheduleView(state);
+			return;
+		}
+		const openInfoBtn = e.target.closest("[data-sched-open-info]");
+		if (openInfoBtn) {
+			state.schedDetailCourseNum = openInfoBtn.dataset.schedOpenInfo;
+			renderScheduleView(state);
+			return;
+		}
+		const pickBlockBtn = e.target.closest("[data-sched-pick-block]");
+		if (pickBlockBtn) {
+			const [cNum, sKey] = pickBlockBtn.dataset.schedPickBlock.split("|");
+			if (pickBlockBtn.dataset.schedCloseInfo === "1") {
+				state.schedDetailCourseNum = null;
+			}
+			const isSame =
+				state.schedActiveCourseNum === cNum &&
+				(sKey ? state.schedActiveSlotKey === sKey : true) &&
+				pickBlockBtn.dataset.schedCloseInfo !== "1";
+			if (isSame) {
+				state.schedActiveCourseNum = null;
+				state.schedActiveSlotKey = null;
+			} else {
+				state.schedActiveCourseNum = cNum;
+				state.schedActiveSlotKey = sKey || null;
+			}
+			state.schedAltFreeOnly = false;
+			state.schedAltDayFilter = null;
+			renderScheduleView(state);
+			return;
+		}
+		const selectSlotBtn = e.target.closest("[data-sched-select-slot]");
+		if (selectSlotBtn) {
+			const [cNum, sKey] = selectSlotBtn.dataset.schedSelectSlot.split("|");
+			state.schedActiveCourseNum = cNum;
+			state.schedActiveSlotKey = sKey;
+			state.schedAltFreeOnly = false;
+			state.schedAltDayFilter = null;
+			renderScheduleView(state);
+			return;
+		}
+		const altFreeBtn = e.target.closest("[data-sched-alt-free]");
+		if (altFreeBtn) {
+			state.schedAltFreeOnly = altFreeBtn.dataset.schedAltFree === "1";
+			renderScheduleView(state);
+			return;
+		}
+		const altDayBtn = e.target.closest("[data-sched-alt-day]");
+		if (altDayBtn) {
+			const raw = altDayBtn.dataset.schedAltDay;
+			state.schedAltDayFilter = raw === "" ? null : Number(raw);
+			renderScheduleView(state);
+			return;
+		}
+		if (e.target.closest("[data-sched-reset-alt-filters]")) {
+			state.schedAltFreeOnly = false;
+			state.schedAltDayFilter = null;
+			renderScheduleView(state);
+			return;
+		}
+		const cycleBtn = e.target.closest("[data-sched-cycle-group]");
+		if (cycleBtn) {
+			const delta = Number(cycleBtn.dataset.schedCycleGroup);
+			const list = state._scheduleActiveFilteredUnits ?? [];
+			const cNum = state._scheduleActiveCourseNum;
+			const sKey = state._scheduleActiveSlotKey;
+			if (!cNum || !sKey || list.length === 0) return;
+			const curIdx = list.findIndex((x) => x.isSelected);
+			const nextIdx = curIdx === -1 ? 0 : (curIdx + delta + list.length) % list.length;
+			const targetUnit = list[nextIdx]?.unit;
+			if (!targetUnit) return;
+			applySchedulePrefsUpdate(
+				(prefs) => {
+					if (!prefs.selectedGroups[cNum]) prefs.selectedGroups[cNum] = {};
+					prefs.selectedGroups[cNum][sKey] = targetUnit.eventId;
+				},
+				{toastMsg: `${sKey} ${targetUnit.eventId}`}
+			);
+			return;
+		}
+		const pickGroupBtn = e.target.closest("[data-sched-pick-group]");
+		if (pickGroupBtn) {
+			const cNum = pickGroupBtn.dataset.schedPickGroup;
+			const sKey = pickGroupBtn.dataset.schedPickSlot;
+			const evId = Number(pickGroupBtn.dataset.schedPickEvent);
+			// Keep Quick Group Bar open so user can keep testing 11 → 12 → 13 effortlessly!
+			state.schedActiveCourseNum = cNum;
+			state.schedActiveSlotKey = sKey;
+			applySchedulePrefsUpdate(
+				(prefs) => {
+					if (!prefs.selectedGroups[cNum]) prefs.selectedGroups[cNum] = {};
+					prefs.selectedGroups[cNum][sKey] = evId;
+				},
+				{toastMsg: `עברת ל־${sKey} ${evId}`}
+			);
+			return;
+		}
+		const hideSlotBtn = e.target.closest("[data-sched-hide-slot]");
+		if (hideSlotBtn) {
+			const [cNum, sKey] = hideSlotBtn.dataset.schedHideSlot.split("|");
+			applySchedulePrefsUpdate(
+				(prefs) => {
+					if (!prefs.selectedGroups[cNum]) prefs.selectedGroups[cNum] = {};
+					prefs.selectedGroups[cNum][sKey] = "hidden";
+				},
+				{toastMsg: `${sKey} הוסתר מהמערכת`}
+			);
+			return;
+		}
+		const restoreSlotBtn = e.target.closest("[data-sched-restore-slot]");
+		if (restoreSlotBtn) {
+			const [cNum, sKey] = restoreSlotBtn.dataset.schedRestoreSlot.split("|");
+			applySchedulePrefsUpdate(
+				(prefs) => {
+					if (prefs.selectedGroups[cNum]) {
+						delete prefs.selectedGroups[cNum][sKey];
+						if (Object.keys(prefs.selectedGroups[cNum]).length === 0) {
+							delete prefs.selectedGroups[cNum];
+						}
+					}
+				},
+				{toastMsg: `${sKey} שוחזר למערכת`}
+			);
+			return;
+		}
+		const hideCourseBtn = e.target.closest("[data-sched-hide-course]");
+		if (hideCourseBtn) {
+			const cNum = hideCourseBtn.dataset.schedHideCourse;
+			if (state.schedActiveCourseNum === cNum) {
+				state.schedActiveCourseNum = null;
+				state.schedActiveSlotKey = null;
+			}
+			applySchedulePrefsUpdate(
+				(prefs) => {
+					if (!prefs.hiddenCourses.includes(cNum)) prefs.hiddenCourses.push(cNum);
+				},
+				{toastMsg: "הקורס הוסתר מהמערכת"}
+			);
+			return;
+		}
+		const showCourseBtn = e.target.closest("[data-sched-show-course]");
+		if (showCourseBtn) {
+			const cNum = showCourseBtn.dataset.schedShowCourse;
+			applySchedulePrefsUpdate(
+				(prefs) => {
+					prefs.hiddenCourses = prefs.hiddenCourses.filter((x) => x !== cNum);
+				},
+				{toastMsg: "הקורס הוחזר למערכת"}
+			);
+			return;
+		}
+		const addManualBtn = e.target.closest("[data-sched-add-manual]");
+		if (addManualBtn) {
+			const cNum = addManualBtn.dataset.schedAddManual;
+			state.schedInlineSearchOpen = false;
+			state.schedInlineSearchQuery = "";
+			state.schedInlineSearchResults = [];
+			state.schedAddModalOpen = false;
+			state.schedActiveCourseNum = cNum;
+			state.schedActiveSlotKey = null;
+			state.schedAltFreeOnly = false;
+			state.schedAltDayFilter = null;
+			applySchedulePrefsUpdate(
+				(prefs) => {
+					if (!prefs.manualCourses.includes(cNum)) prefs.manualCourses.push(cNum);
+					prefs.hiddenCourses = prefs.hiddenCourses.filter((x) => x !== cNum);
+				},
+				{toastMsg: "הקורס נוסף — בחר קבוצה למעלה"}
+			);
+			return;
+		}
+		const removeManualBtn = e.target.closest("[data-sched-remove-manual]");
+		if (removeManualBtn) {
+			const cNum = removeManualBtn.dataset.schedRemoveManual;
+			if (state.schedActiveCourseNum === cNum) {
+				state.schedActiveCourseNum = null;
+				state.schedActiveSlotKey = null;
+			}
+			applySchedulePrefsUpdate(
+				(prefs) => {
+					prefs.manualCourses = prefs.manualCourses.filter((x) => x !== cNum);
+					prefs.hiddenCourses = prefs.hiddenCourses.filter((x) => x !== cNum);
+					delete prefs.selectedGroups[cNum];
+				},
+				{toastMsg: "הקורס הוסר"}
+			);
+			return;
+		}
+		const gotoCourseBtn = e.target.closest("[data-sched-goto-course]");
+		if (gotoCourseBtn) {
+			state.schedDetailCourseNum = null;
+			state.assignTab = "open";
+			state.sysFilter = "all";
+			state.courseFilter = gotoCourseBtn.dataset.schedGotoCourse;
+			state.searchQuery = "";
+			setActiveView("assignments");
+			return;
+		}
+		const jumpExamBtn = e.target.closest("[data-jump-exam-date]");
+		if (jumpExamBtn) {
+			state.schedDetailCourseNum = null;
+			focusExamOnCalendar(jumpExamBtn.dataset.jumpExamUid || null, jumpExamBtn.dataset.jumpExamDate);
+			return;
+		}
+		// Clicking empty space on the timetable grid closes the Quick Group Bar cleanly
+		if (e.target.closest(".sched-day-col") && !e.target.closest("button") && state.schedActiveCourseNum) {
+			state.schedActiveCourseNum = null;
+			state.schedActiveSlotKey = null;
+			renderScheduleView(state);
+			return;
+		}
+		if (!e.target.closest(".sched-inline-search-wrap") && state.schedInlineSearchOpen) {
+			state.schedInlineSearchOpen = false;
+			updateInlineSearchDom(state);
+		}
+	});
+
+	schedView.addEventListener("input", (e) => {
+		if (e.target.id === "sched-add-search-input") {
+			triggerScheduleCatalogSearch(e.target.value);
+		} else if (e.target.id === "sched-inline-search") {
+			triggerInlineScheduleSearch(e.target.value);
+		}
+	});
+
+	schedView.addEventListener("focusin", (e) => {
+		if (e.target.id === "sched-inline-search" && (state.schedInlineSearchQuery || "").trim().length >= 2) {
+			state.schedInlineSearchOpen = true;
+			updateInlineSearchDom(state);
+		}
+	});
+
 	// Calendar view events
 	const calView = document.getElementById("view-calendar");
 	const focusCalendarUid = (uid, dateKey) => {
@@ -1668,6 +2279,10 @@ function bindEvents() {
 			handleRefreshExams();
 			return;
 		}
+		if (e.target.closest("#status-schedule-refresh-btn")) {
+			handleRefreshSchedule();
+			return;
+		}
 		if (e.target.closest('[data-action="request-grades-sync"]')) {
 			handleRequestGradesSync();
 			return;
@@ -1713,6 +2328,19 @@ function bindEvents() {
 			state.calUndatedOpen = false;
 			state.overviewShowMoedB = false;
 			state.examsRefreshBusy = false;
+			state.schedRefreshBusy = false;
+			state.schedActiveCourseNum = null;
+			state.schedActiveSlotKey = null;
+			state.schedAltFreeOnly = false;
+			state.schedAltDayFilter = null;
+			state.schedDetailCourseNum = null;
+			state.schedAddModalOpen = false;
+			state.schedSearchQuery = "";
+			state.schedSearchResults = [];
+			state.schedInlineSearchQuery = "";
+			state.schedInlineSearchResults = [];
+			state.schedInlineSearchOpen = false;
+			state.schedUndoStack = [];
 			showLoginView();
 		}
 	});
@@ -1767,6 +2395,41 @@ function bindEvents() {
 		if (state.qrModalOpen && e.key === "Escape") {
 			e.preventDefault();
 			stopQrScanner();
+			return;
+		}
+
+		if (
+			state.view === "schedule" &&
+			(e.ctrlKey || e.metaKey) &&
+			!e.shiftKey &&
+			e.key.toLowerCase() === "z" &&
+			!["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement?.tagName)
+		) {
+			if (state.schedUndoStack.length > 0) {
+				e.preventDefault();
+				undoLastScheduleChange();
+				return;
+			}
+		}
+
+		if (
+			state.view === "schedule" &&
+			e.key === "Escape" &&
+			(state.schedDetailCourseNum || state.schedAddModalOpen || state.schedInlineSearchOpen || state.schedActiveCourseNum)
+		) {
+			e.preventDefault();
+			if (state.schedDetailCourseNum || state.schedAddModalOpen) {
+				state.schedDetailCourseNum = null;
+				state.schedAddModalOpen = false;
+				renderScheduleView(state);
+			} else if (state.schedInlineSearchOpen) {
+				state.schedInlineSearchOpen = false;
+				updateInlineSearchDom(state);
+			} else {
+				state.schedActiveCourseNum = null;
+				state.schedActiveSlotKey = null;
+				renderScheduleView(state);
+			}
 			return;
 		}
 
@@ -1880,6 +2543,7 @@ async function init() {
 	applyTheme();
 	hydrateStaticIcons();
 	renderAssignmentsShell(document.getElementById("view-assignments"));
+	renderScheduleShell(document.getElementById("view-schedule"));
 	renderCalendarShell(document.getElementById("view-calendar"));
 	bindEvents();
 	setupSwipeGestures(document.getElementById("view-assignments"));

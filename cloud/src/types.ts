@@ -280,3 +280,125 @@ export interface ExamSyncSummary {
 	peryr: string | null;
 	perid: "200" | "201" | "202" | null;
 }
+
+export type ScheduleSyncSource = "cheesefork" | "github";
+export type ScheduleCourseOrigin = "moodle_term" | "active_assignment" | "moodle_course" | "manual";
+
+export interface ScheduleMeeting {
+	day: number; // 0 = Sunday .. 6 = Saturday
+	start: string; // HH:MM
+	end: string; // HH:MM
+	startMin: number;
+	endMin: number;
+	building: string;
+	room: number | null;
+	staff: string;
+}
+
+export interface ScheduleLessonUnit {
+	slotKey: string; // e.g. "הרצאה", "תרגול", "מעבדה", or "ספורט"
+	type: string; // display label e.g. "הרצאה", "פונקציונלי"
+	eventId: number; // CheeseFork "מס."
+	groups: number[]; // CheeseFork "קבוצה" bundle IDs
+	meetings: ScheduleMeeting[];
+}
+
+export interface ScheduleCourseMeta {
+	moedA?: string | null;
+	moedB?: string | null;
+	midterms?: string[];
+}
+
+export interface ScheduleCourseItem {
+	courseNum: string;
+	courseName: string;
+	peryr: string;
+	perid: "200" | "201" | "202";
+	points: number;
+	faculty: string;
+	notes: string;
+	origin: ScheduleCourseOrigin;
+	lessons: ScheduleLessonUnit[];
+	meta: ScheduleCourseMeta;
+	url: string;
+	updatedAt: number;
+}
+
+export interface SchedulePrefs {
+	selectedGroups: Record<string, Record<string, number | "hidden">>;
+	hiddenCourses: string[];
+	manualCourses: string[];
+}
+
+export interface ScheduleSyncSummary {
+	lastRunAt: number | null;
+	lastOk: boolean | null;
+	lastSource: ScheduleSyncSource | null;
+	lastError: string | null;
+	lastCount: number | null;
+	peryr: string | null;
+	perid: "200" | "201" | "202" | null;
+}
+
+export interface ScheduleDashboardPayload {
+	peryr: string | null;
+	perid: "200" | "201" | "202" | null;
+	semesterStart: string | null;
+	semesterEnd: string | null;
+	daysOff: string[];
+	courses: ScheduleCourseItem[];
+	prefs: SchedulePrefs;
+	sync: ScheduleSyncSummary;
+}
+
+export interface CourseScheduleRow {
+	course_num: string;
+	peryr: string;
+	perid: "200" | "201" | "202";
+	course_name: string;
+	points: number;
+	faculty: string;
+	notes: string;
+	schedule_json: string;
+	raw_meta_json: string;
+	updated_at: number;
+}
+
+export interface CourseTermRow {
+	course_num: string;
+	peryr: string;
+	perid: "200" | "201" | "202";
+	source: string;
+	last_seen_at: number;
+}
+
+export interface SchedulePrefsRow {
+	id: number;
+	selected_groups_json: string;
+	hidden_courses_json: string;
+	manual_courses_json: string;
+	updated_at: number;
+}
+
+export interface ScheduleSyncMetaRow {
+	id: number;
+	last_run_at: number | null;
+	last_ok: number | null;
+	last_source: ScheduleSyncSource | null;
+	last_error: string | null;
+	last_count: number | null;
+	course_sig: string | null;
+	peryr: string | null;
+	perid: "200" | "201" | "202" | null;
+	semester_start: string | null;
+	semester_end: string | null;
+	days_off_json: string;
+}
+
+export interface ScheduleCatalogSearchHit {
+	courseNum: string;
+	courseName: string;
+	points: number;
+	faculty: string;
+	hasSchedule: boolean;
+}

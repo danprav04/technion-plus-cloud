@@ -2,6 +2,7 @@ import {
 	buildCourseNameLookup,
 	extractCourseDigits,
 	formatResolvedCourseName,
+	getSapCourseCandidates,
 	isNumericCourseName,
 	lookupCourseName,
 	parseMoodleCategory,
@@ -443,6 +444,26 @@ export async function syncMoodleFromCloud(
 
 	const newlyAddedOpen: IncomingAssignment[] = [];
 	const stmts: D1PreparedStatement[] = [];
+
+	// Persist observed Moodle course -> semester mappings (e.g. 01040013.2026.200) for accurate schedule matching
+	const upsertTermSql = `
+		INSERT INTO course_terms (course_num, peryr, perid, source, last_seen_at)
+		VALUES (?, ?, ?, 'moodle', ?)
+		ON CONFLICT(course_num, peryr, perid) DO UPDATE SET
+			source = excluded.source,
+			last_seen_at = excluded.last_seen_at
+	`;
+	const seenTerms = new Set<string>();
+	for (const req of categoryLookups) {
+		if (!req.peryr || !req.perid) continue;
+		if (!/^\d{4}$/.test(req.peryr) || !/^(200|201|202)$/.test(req.perid)) continue;
+		const sapNum = getSapCourseCandidates(req.num)[0];
+		if (!sapNum || !/^\d{8}$/.test(sapNum)) continue;
+		const termKey = `${sapNum}|${req.peryr}|${req.perid}`;
+		if (seenTerms.has(termKey)) continue;
+		seenTerms.add(termKey);
+		stmts.push(env.DB.prepare(upsertTermSql).bind(sapNum, req.peryr, req.perid, syncedAt));
+	}
 
 	const upsertCourseSql = `
 		INSERT INTO courses (num, name, updated_at) VALUES (?, ?, ?)

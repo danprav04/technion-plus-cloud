@@ -1109,7 +1109,11 @@ export function renderStatusView(container, state) {
 					</div>
 					<div class="kv-row">
 						<span class="kv-key">נתונים בענן</span>
-						<span class="kv-val tnum">${data ? `${data.assignments.length} מטלות • ${(data.exams ?? []).length} מבחנים • ${data.grades.length} ציונים` : "—"}</span>
+						<span class="kv-val tnum">${data ? `${data.assignments.length} מטלות • ${(data.exams ?? []).length} מבחנים • ${(data.schedule?.courses ?? []).length} קורסי מערכת • ${data.grades.length} ציונים` : "—"}</span>
+					</div>
+					<div class="kv-row">
+						<span class="kv-key">מערכת שעות (CheeseFork)</span>
+						<span class="kv-val tnum">${renderScheduleSyncValue(data?.schedule?.sync)}</span>
 					</div>
 					<div class="kv-row">
 						<span class="kv-key">מועדי בחינות (SAP)</span>
@@ -1126,6 +1130,10 @@ export function renderStatusView(container, state) {
 						<button type="button" id="status-exams-refresh-btn" class="btn btn-sm" ${state.examsRefreshBusy ? "disabled" : ""}>
 							<span class="btn-icon ${state.examsRefreshBusy ? "spin" : ""}">${ICONS.refresh}</span>
 							<span>${state.examsRefreshBusy ? "מעדכן בחינות..." : "רענן בחינות"}</span>
+						</button>
+						<button type="button" id="status-schedule-refresh-btn" class="btn btn-sm" ${state.schedRefreshBusy ? "disabled" : ""}>
+							<span class="btn-icon ${state.schedRefreshBusy ? "spin" : ""}">${ICONS.refresh}</span>
+							<span>${state.schedRefreshBusy ? "מעדכן מערכת..." : "רענן מערכת"}</span>
 						</button>
 						<button type="button" id="status-refresh-btn" class="btn btn-sm">
 							${ICONS.refresh}
@@ -1227,6 +1235,22 @@ export function renderStatusView(container, state) {
 			</div>
 		</section>
 	`;
+}
+
+function renderScheduleSyncValue(schedSync) {
+	if (!schedSync || !schedSync.lastRunAt) {
+		return `<span style="color: var(--text-tertiary);">ממתין לסנכרון ראשוני</span>`;
+	}
+	const semMap = {200: "חורף", 201: "אביב", 202: "קיץ"};
+	const semText = schedSync.peryr && schedSync.perid ? `${semMap[schedSync.perid] || schedSync.perid} ${schedSync.peryr}` : "";
+	const srcText = schedSync.lastSource === "cheesefork" ? "sap.cheesefork.cf" : schedSync.lastSource === "github" ? "GitHub mirror" : "";
+	const dotClass = schedSync.lastOk === false ? "warn" : "ok";
+	const metaParts = [semText, srcText, formatPastRelativeTime(schedSync.lastRunAt)].filter(Boolean);
+	const errHtml =
+		schedSync.lastOk === false && schedSync.lastError
+			? `<div class="source-err" style="margin-top: 2px;">שגיאה: ${escapeHtml(schedSync.lastError)}</div>`
+			: "";
+	return `<span class="source-status-pill"><span class="status-dot ${dotClass}"></span>${escapeHtml(schedSync.lastOk === false ? "שגיאה" : "פעיל")}</span> • ${escapeHtml(metaParts.join(" • "))}${errHtml}`;
 }
 
 function renderExamSyncValue(examSync) {

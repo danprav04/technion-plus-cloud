@@ -169,3 +169,12 @@ Notifications fire automatically on:
 - Results are cached in D1 (`exams` + `exam_sync_meta`), refreshed automatically on the 30-minute Cron Trigger (6h TTL when active courses are unchanged, 30m backoff on failure), lazily on `GET /api/dashboard`, after `POST /api/sync`, or manually via `POST /api/exams/refresh` (`{"force": true}`, 15s cooldown).
 - `GET /api/dashboard` includes `exams: [{ uid, courseNum, courseName, peryr, perid, kind, label, examDate, startTime, endTime, examAt, notes, url, updatedAt }]` and `examSync: { lastRunAt, lastOk, lastSource, lastError, lastCount, peryr, perid }`.
 
+## Automatic Weekly Schedule (`schedule`, `/api/schedule/*`)
+
+- Automatically combines the student's active-semester courses from Moodle (`course_terms` observed from Moodle iCal `CATEGORIES`, `assignments` within the semester window, and `courses` excluding courses passed in strictly earlier semesters) with CheeseFork's daily SAP-derived catalog (`https://sap.cheesefork.cf/courses_{peryr}_{perid}.json`, falling back to `technion-sap-info-fetcher` `gh-pages`) and academic calendar dates/days off (`https://michael-maltsev.github.io/technion-calendar-events/latest.json`).
+- Cached in D1 (`course_schedules`, `course_terms`, `schedule_prefs`, `schedule_sync_meta`) using zero-full-AST targeted extraction (never calling `JSON.parse()` on the full ~2.9 MB catalog).
+- `GET /api/dashboard` includes `schedule: { peryr, perid, semesterStart, semesterEnd, daysOff, courses: [...], prefs: { selectedGroups, hiddenCourses, manualCourses }, sync: { lastRunAt, lastOk, lastSource, lastError, lastCount, peryr, perid } }`.
+- `POST /api/schedule/refresh` (`{"force": true}`, 15s cooldown): forces refresh from CheeseFork + academic calendar and returns updated `{ ..., schedule }`.
+- `POST /api/schedule/prefs` (`{ selectedGroups?, hiddenCourses?, manualCourses? }`): persists user group choices/overrides, hidden courses, and manually added courses in D1 (immediately fetching newly added manual courses from CheeseFork).
+- `GET /api/schedule/search?q=<query>`: searches the active semester CheeseFork catalog using a compact isolate-level index cache.
+

@@ -8,7 +8,7 @@ import {
 import type {CourseItem, Env, ExamItem, ExamKind, ExamRow, ExamSyncMetaRow, ExamSyncSource} from "./types";
 
 const SAP_SERVICE_BASE = "https://portalex.technion.ac.il/sap/opu/odata/sap/Z_CM_EV_CDIR_DATA_SRV";
-const CATALOG_BASE = "https://raw.githubusercontent.com/michael-maltsev/technion-sap-info-fetcher/gh-pages";
+export const CATALOG_BASE = "https://raw.githubusercontent.com/michael-maltsev/technion-sap-info-fetcher/gh-pages";
 
 const SAP_TIMEOUT_MS = 5_000;
 const CATALOG_TIMEOUT_MS = 10_000;
@@ -37,7 +37,7 @@ const CATALOG_EXAM_FIELDS: Array<{key: string; kind: ExamKind}> = [
 
 const EXAM_KINDS: ReadonlySet<string> = new Set<ExamKind>(["FI", "FB", "MI", "M2", "M3"]);
 
-interface ActiveSemester {
+export interface ActiveSemester {
 	peryr: string;
 	perid: "200" | "201" | "202";
 }
@@ -61,7 +61,7 @@ const jerusalemPartsFmt = new Intl.DateTimeFormat("en-US", {
 	hourCycle: "h23",
 });
 
-function getJerusalemParts(ms: number): {
+export function getJerusalemParts(ms: number): {
 	year: number;
 	month: number;
 	day: number;
@@ -81,7 +81,7 @@ function getJerusalemParts(ms: number): {
 	};
 }
 
-function toJerusalemDateKey(ms: number): string {
+export function toJerusalemDateKey(ms: number): string {
 	const p = getJerusalemParts(ms);
 	return `${String(p.year).padStart(4, "0")}-${String(p.month).padStart(2, "0")}-${String(p.day).padStart(2, "0")}`;
 }
@@ -115,11 +115,11 @@ export function israelDateTimeToUtcMs(dateStr: string, timeStr: string | null): 
 	return candidate;
 }
 
-function buildPortalExUrl(courseNum8: string, peryr: string, perid: string): string {
+export function buildPortalExUrl(courseNum8: string, peryr: string, perid: string): string {
 	return `https://portalex.technion.ac.il/ovv/?sap-theme=sap_belize&sap-language=HE&sap-ui-language=HE#/details/${peryr}/${perid}/SM/${courseNum8}`;
 }
 
-async function fetchWithTimeout(url: string, headers: Record<string, string>, timeoutMs: number): Promise<Response> {
+export async function fetchWithTimeout(url: string, headers: Record<string, string>, timeoutMs: number): Promise<Response> {
 	const controller = new AbortController();
 	const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
 	try {
@@ -188,7 +188,7 @@ function pickSemesterFromRangeList(
 	return latest ? {peryr: latest.peryr, perid: latest.perid} : null;
 }
 
-async function resolveActiveSemester(nowMs: number): Promise<ActiveSemester> {
+export async function resolveActiveSemester(nowMs: number): Promise<ActiveSemester> {
 	const todayKey = toJerusalemDateKey(nowMs);
 
 	// 1. Try public SAP SemesterSet
