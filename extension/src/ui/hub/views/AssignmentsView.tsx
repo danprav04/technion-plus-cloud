@@ -45,7 +45,12 @@ export function AssignmentsView({
 		async (triggerBg = false) => {
 			setRefreshing(true);
 			try {
-				if (triggerBg) await sendBgMessage({mess_t: "TE_update_info_now"});
+				if (triggerBg) {
+					await sendBgMessage({mess_t: "TE_update_info_now", forceWebwork: true});
+					if (st.cloud_sync_enabled) {
+						await sendBgMessage({mess_t: "TE_cloud_sync_now"});
+					}
+				}
 				const res = await loadAllAssignments({includeExternalFeeds: true});
 				setItems(res.assignments);
 				onOpenCountChange(res.assignments.filter((a) => !a.done).length);
@@ -54,7 +59,7 @@ export function AssignmentsView({
 				setRefreshing(false);
 			}
 		},
-		[onOpenCountChange]
+		[onOpenCountChange, st.cloud_sync_enabled]
 	);
 
 	useEffect(() => {

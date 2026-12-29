@@ -17,6 +17,19 @@ const EIGHT_HOURS_MS = 8 * 60 * 60 * 1000;
 
 const delay = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
+let activeUpdatePromise: Promise<ScheduledUpdateResult> | null = null;
+
+export interface ScheduledUpdateResult {
+	ok: boolean;
+	moodleAttempted: boolean;
+	moodleLoginOk: boolean;
+	moodleCalPropOk: boolean;
+	moodleCourseCount: number;
+	webworkAttempted: boolean;
+	webworkCourseCount: number;
+	webworkEventCount: number;
+}
+
 interface ParsedMoodleData {
 	CourseNames?: string[];
 	CourseLinks?: string[];
@@ -42,8 +55,9 @@ async function findNormalWindowId(): Promise<number | null> {
 function isMoodleLoggedInUrl(rawUrl: string | undefined): boolean {
 	if (!rawUrl) return false;
 	return (
-		/^https:\/\/moodle\d+\.technion\.ac\.il\/(?:my\/?)?(?:\?.*|#.*)?$/i.test(rawUrl) &&
-		!/\/(?:login|auth)\//i.test(rawUrl)
+		/^https:\/\/moodle\d+\.technion\.ac\.il\/(?:(?:my\/(?:index\.php|courses\.php)?|my|index\.php))?(?:\?.*|#.*)?$/i.test(
+			rawUrl
+		) && !/\/(?:login|auth)\//i.test(rawUrl)
 	);
 }
 
@@ -55,6 +69,7 @@ async function fetchParsed<T = Record<string, unknown>>(
 ): Promise<{response: T; responseURL: string}> {
 	const init: RequestInit = {
 		method: headOnly ? "HEAD" : body ? "POST" : "GET",
+		credentials: "include",
 		headers: body ? {"Content-Type": "application/x-www-form-urlencoded"} : {},
 		body: body || undefined,
 	};
@@ -65,16 +80,45 @@ async function fetchParsed<T = Record<string, unknown>>(
 	return {response: parsed, responseURL: res.url};
 }
 
+async function fetchLoggedInMoodleDashboard(
+	preferredUrl: string,
+	headOnly: boolean
+): Promise<{response: ParsedMoodleData; responseURL: string}> {
+	const primary = await fetchParsed<ParsedMoodleData>(
+		preferredUrl,
+		["CourseNames", "CourseLinks", "UserText"],
+		"",
+		headOnly
+	);
+	if (headOnly || (primary.response.CourseNames && primary.response.CourseNames.length > 0)) {
+		return primary;
+	}
+	if (!primary.responseURL.includes("microsoft") && !/\/login\//i.test(primary.responseURL)) {
+		const fallbackUrl = preferredUrl.includes("/my") ? `${MOODLE_BASE_URL}/` : `${MOODLE_BASE_URL}/my/`;
+		try {
+			const secondary = await fetchParsed<ParsedMoodleData>(
+				fallbackUrl,
+				["CourseNames", "CourseLinks", "UserText"],
+				"",
+				false
+			);
+			if (secondary.response.CourseNames && secondary.response.CourseNames.length > 0) {
+				return secondary;
+			}
+		} catch {
+			// Keep primary response if fallback fails.
+		}
+	}
+	return primary;
+}
+
 async function loginMoodleNormal(headOnly: boolean): Promise<{response: ParsedMoodleData; responseURL: string} | null> {
 	let tabId: number | undefined;
 	try {
-		const initial = await fetchParsed<ParsedMoodleData>(
-			`${MOODLE_BASE_URL}/auth/oidc/`,
-			["CourseNames", "CourseLinks"],
-			"",
-			headOnly
-		);
-		if (!initial.responseURL.includes("microsoft")) return initial;
+		const initial = await fetchLoggedInMoodleDashboard(`${MOODLE_BASE_URL}/auth/oidc/`, headOnly);
+		if (!initial.responseURL.includes("microsoft") && !/\/login\//i.test(initial.responseURL)) {
+			return initial;
+		}
 
 		const {username, email_server, enable_login} = await getStorage(["username", "email_server", "enable_login"]);
 		if (!enable_login || !username) return null;
@@ -91,20 +135,25 @@ async function loginMoodleNormal(headOnly: boolean): Promise<{response: ParsedMo
 		tabId = tab.id;
 		if (tabId === undefined) return null;
 
-		for (let i = 0; i < 30; i++) {
+		for (let i = 0; i < 40; i++) {
 			const current = await chrome.tabs.get(tabId);
 			if (isMoodleLoggedInUrl(current.url)) {
+				if (current.status === "loading" && i < 36) {
+					await delay(500);
+					continue;
+				}
+				const landedUrl = current.url || `${MOODLE_BASE_URL}/`;
 				await chrome.tabs.remove(tabId).catch(() => {});
 				tabId = undefined;
-				return await fetchParsed<ParsedMoodleData>(
-					`${MOODLE_BASE_URL}/auth/oidc/`,
-					["CourseNames", "CourseLinks"],
-					"",
-					headOnly
-				);
+				const dashboard = await fetchLoggedInMoodleDashboard(landedUrl, headOnly);
+				if (!dashboard.responseURL.includes("microsoft") && !/\/login\//i.test(dashboard.responseURL)) {
+					return dashboard;
+				}
+				return await fetchLoggedInMoodleDashboard(`${MOODLE_BASE_URL}/auth/oidc/`, headOnly);
 			}
 			await delay(500);
 		}
+		console.warn("TechniOne: Moodle background auto-login timed out");
 		return null;
 	} catch (err) {
 		console.warn("TechniOne: Moodle auto-login failed", err);
@@ -173,8 +222,8 @@ async function alertNewHW(sourceIndex: 0 | 1 | 2): Promise<void> {
 	}
 }
 
-async function syncMoodleCourses(courseHeadings: string[] | undefined): Promise<void> {
-	if (!courseHeadings || courseHeadings.length === 0) return;
+async function syncMoodleCourses(courseHeadings: string[] | undefined): Promise<number> {
+	if (!courseHeadings || courseHeadings.length === 0) return 0;
 	const {moodle_cal_courses} = await getStorage(["moodle_cal_courses"]);
 	const courses: Record<string, string> = {};
 	for (const [k, v] of Object.entries(moodle_cal_courses ?? {})) {
@@ -189,25 +238,55 @@ async function syncMoodleCourses(courseHeadings: string[] | undefined): Promise<
 	if (Object.keys(courses).length > 0) {
 		await setStorage({moodle_cal_courses: courses}, "syncMoodleCourses");
 	}
+	return Object.keys(courses).length;
 }
 
 async function ensureMoodleCalProp(currentProp: string): Promise<string> {
-	if (currentProp) return currentProp;
+	if (currentProp && currentProp !== "0") return currentProp;
 	try {
-		const exportPage = await fetchParsed<{SessionKey?: string}>(`${MOODLE_BASE_URL}/calendar/export.php`, [
-			"SessionKey",
-		]);
+		const exportPage = await fetchParsed<{SessionKey?: string; GenerateUrlValue?: string}>(
+			`${MOODLE_BASE_URL}/calendar/export.php`,
+			["SessionKey", "GenerateUrlValue"]
+		);
 		const sesskey = exportPage.response.SessionKey;
-		if (!sesskey) return "";
-		const postBody =
-			`sesskey=${encodeURIComponent(sesskey)}&_qf__core_calendar_export_form=1` +
-			`&events[exportevents]=all&period[timeperiod]=recentupcoming` +
-			`&generateurl=${encodeURIComponent("השג את כתובת ה-URL של לוח השנה")}`;
-		const generated = await fetchParsed<{CalendarURL?: string}>(exportPage.responseURL, ["CalendarURL"], postBody);
-		const url = generated.response.CalendarURL ?? "";
-		const userPart = url.split("userid=")[1]?.split("&preset_what=all")[0];
-		if (!userPart) return "";
-		const prop = `userid=${userPart}`;
+		if (!sesskey) {
+			console.warn("TechniOne: Moodle calendar export page missing sesskey", exportPage.responseURL);
+			return "";
+		}
+		const formParams = new URLSearchParams();
+		formParams.set("sesskey", sesskey);
+		formParams.set("_qf__core_calendar_export_form", "1");
+		formParams.set("events[exportevents]", "all");
+		formParams.set("period[timeperiod]", "recentupcoming");
+		formParams.set("generateurl", exportPage.response.GenerateUrlValue || "השג את כתובת ה-URL של לוח השנה");
+
+		const generated = await fetchParsed<{CalendarURL?: string}>(
+			exportPage.responseURL,
+			["CalendarURL"],
+			formParams.toString()
+		);
+		const rawUrl = (generated.response.CalendarURL ?? "").trim();
+		let prop = "";
+		if (rawUrl) {
+			try {
+				const parsedUrl = new URL(rawUrl);
+				const userid = parsedUrl.searchParams.get("userid");
+				const authtoken = parsedUrl.searchParams.get("authtoken");
+				if (userid && authtoken) {
+					prop = `userid=${userid}&authtoken=${authtoken}`;
+				}
+			} catch {
+				// Fallback to substring extraction below.
+			}
+			if (!prop) {
+				const userPart = rawUrl.split("userid=")[1]?.split("&preset_what=all")[0];
+				if (userPart) prop = `userid=${userPart}`;
+			}
+		}
+		if (!prop) {
+			console.warn("TechniOne: Moodle calendar export returned no CalendarURL", rawUrl);
+			return "";
+		}
 		await setStorage({moodle_cal_prop: prop}, "ensureMoodleCalProp");
 		return prop;
 	} catch (err) {
@@ -298,25 +377,38 @@ async function runWebworkLtiStep(url: string, body = ""): Promise<{action: strin
 		const form = res.response.WebworkForm;
 		if (!form?.action) return null;
 
+		let resolvedAction = form.action;
+		try {
+			resolvedAction = new URL(form.action, res.responseURL).toString();
+		} catch {
+			// Keep raw action URL if relative resolution fails.
+		}
+
 		const params = new URLSearchParams();
 		for (const [k, v] of Object.entries(form.data)) {
 			params.append(k, v);
 		}
-		const target = params.get("redirect_uri") ?? params.get("target_link_uri") ?? form.action;
-		return /webwork/i.test(target) ? {action: form.action, params} : null;
+		const target = params.get("redirect_uri") ?? params.get("target_link_uri") ?? resolvedAction;
+		return /webwork/i.test(target) ? {action: resolvedAction, params} : null;
 	} catch {
 		return null;
 	}
 }
 
-async function scanWebworkAssignments(): Promise<void> {
+async function scanWebworkAssignments(): Promise<{courseCount: number; eventCount: number}> {
 	const {webwork_cal_courses, webwork_cal_events} = await getStorage(["webwork_cal_courses", "webwork_cal_events"]);
+	const courseList = Object.values(webwork_cal_courses ?? {});
+	if (courseList.length === 0) {
+		return {courseCount: 0, eventCount: Object.keys(webwork_cal_events ?? {}).length};
+	}
+
 	const nextEvents: Record<string, WebWorkAssignment> = {};
 	const ignoreRegex = /^ייפתח|^סגור|^Answers available for review./;
 	const dateRegex = /(?<day>\d{2})\.(?<month>\d{2})\.(?<year>\d{4}) @ (?<hour>\d{2}):(?<minute>\d{2})/;
 	let foundNew = false;
+	let successfulCourses = 0;
 
-	for (const course of Object.values(webwork_cal_courses)) {
+	for (const course of courseList) {
 		const step1 = await runWebworkLtiStep(`${MOODLE_BASE_URL}/mod/lti/launch.php?id=${course.lti}`);
 		if (!step1) continue;
 		const step2 = await runWebworkLtiStep(step1.action, step1.params.toString());
@@ -330,6 +422,7 @@ async function scanWebworkAssignments(): Promise<void> {
 				["WebworkMissions"],
 				step3.params.toString()
 			);
+			successfulCourses++;
 			const missions = page.response.WebworkMissions ?? [];
 			for (let i = 0; i < missions.length; i++) {
 				const mission = missions[i];
@@ -360,17 +453,25 @@ async function scanWebworkAssignments(): Promise<void> {
 		}
 	}
 
-	await setStorage({webwork_cal_events: nextEvents, webwork_cal_update: Date.now()}, "scanWebworkAssignments");
-	if (foundNew) await alertNewHW(2);
+	if (successfulCourses > 0) {
+		await setStorage({webwork_cal_events: nextEvents, webwork_cal_update: Date.now()}, "scanWebworkAssignments");
+		if (foundNew) await alertNewHW(2);
+		return {courseCount: courseList.length, eventCount: Object.keys(nextEvents).length};
+	}
+
+	console.warn("TechniOne: WeBWorK scan did not complete any course cleanly; preserving previous events");
+	return {courseCount: courseList.length, eventCount: Object.keys(webwork_cal_events ?? {}).length};
 }
 
 async function discoverWebworkCourses(
 	moodleData: ParsedMoodleData,
 	existingCourses: Record<string, WebWorkCourse>
-): Promise<void> {
+): Promise<{courseCount: number; eventCount: number}> {
 	const headings = moodleData.CourseNames ?? [];
 	const links = moodleData.CourseLinks ?? [];
-	if (headings.length === 0 || links.length === 0) return;
+	if (headings.length === 0 || links.length === 0) {
+		return scanWebworkAssignments();
+	}
 
 	const {moodle_cal_courses, sap_course_names_cache, grades} = await getStorage([
 		"moodle_cal_courses",
@@ -382,7 +483,11 @@ async function discoverWebworkCourses(
 		if (v?.name && !isNumericCourseName(v.name)) sapNames[k] = v.name;
 	}
 	const courseLookup = buildCourseNameLookup(moodle_cal_courses, sapNames, grades);
-	const mathRes = await fetch(chrome.runtime.getURL("../resources/math_courses.json"));
+	const mathRes = await fetch(chrome.runtime.getURL("resources/math_courses.json"));
+	if (!mathRes.ok) {
+		console.error("TechniOne: failed loading math_courses.json", mathRes.status);
+		return scanWebworkAssignments();
+	}
 	const mathNums = new Set<string>((await mathRes.json()) as string[]);
 	const webworkRegex = /webwork|וובוורק|ווב-וורק/i;
 	const discovered: Record<string, WebWorkCourse> = {};
@@ -393,7 +498,7 @@ async function discoverWebworkCourses(
 		const num = parsedHeading?.num ?? /(?:^|\D)(\d{5,8})(?=\D|$)/.exec(heading)?.[1] ?? "";
 		if (!num || !getCourseNumCandidates(num).some((cand) => mathNums.has(cand))) continue;
 
-		const courseId = links[i]?.split("id=")[1];
+		const courseId = links[i]?.match(/[?&]id=(\d+)/)?.[1];
 		if (!courseId) continue;
 
 		let resolvedName = parsedHeading?.name ?? lookupCourseName(num, courseLookup);
@@ -419,18 +524,22 @@ async function discoverWebworkCourses(
 			);
 			const match = (ltiPage.response.WebworkLinks ?? []).find((l) => webworkRegex.test(l.text));
 			if (match?.href) {
-				const ltiId = match.href.split("id=")[1];
+				const ltiId = match.href.match(/[?&]id=(\d+)/)?.[1];
 				if (ltiId) {
 					discovered[courseId] = {name: resolvedName ?? num, lti: ltiId, num};
 				}
 			}
-		} catch {
-			// Skip course on fetch failure.
+		} catch (err) {
+			console.warn("TechniOne: failed checking WeBWorK LTI links for course", courseId, err);
 		}
 	}
 
-	await setStorage({webwork_cal_courses: discovered}, "discoverWebworkCourses");
-	await scanWebworkAssignments();
+	const finalCourses =
+		Object.keys(discovered).length > 0 || Object.keys(existingCourses ?? {}).length === 0
+			? discovered
+			: existingCourses;
+	await setStorage({webwork_cal_courses: finalCourses}, "discoverWebworkCourses");
+	return scanWebworkAssignments();
 }
 
 export async function updateVideosCache(timestamp = Date.now()): Promise<boolean> {
@@ -464,7 +573,7 @@ export async function updateVideosCache(timestamp = Date.now()): Promise<boolean
 	}
 }
 
-export async function runScheduledUpdate(): Promise<void> {
+async function executeScheduledUpdate(options: {forceWebwork?: boolean}): Promise<ScheduledUpdateResult> {
 	const st = await getStorage([
 		"uidn_arr",
 		"quick_login",
@@ -473,6 +582,7 @@ export async function runScheduledUpdate(): Promise<void> {
 		"cal_seen",
 		"moodle_cal_enabled",
 		"moodle_cal_prop",
+		"moodle_cal_courses",
 		"moodle_cal_max",
 		"filter_toggles",
 		"cs_cal_enabled",
@@ -481,6 +591,7 @@ export async function runScheduledUpdate(): Promise<void> {
 		"webwork_cal_enabled",
 		"webwork_cal_update",
 		"webwork_cal_courses",
+		"webwork_cal_events",
 		"videos_update",
 	]);
 
@@ -491,26 +602,61 @@ export async function runScheduledUpdate(): Promise<void> {
 
 	const loginEnabled = (st.external_enable || st.enable_login) && st.quick_login;
 	const checkMoodle = loginEnabled && st.moodle_cal_enabled;
-	const checkWebwork = loginEnabled && st.webwork_cal_enabled && now - st.webwork_cal_update > EIGHT_HOURS_MS;
+	const hasWwCourses = Object.keys(st.webwork_cal_courses ?? {}).length > 0;
+	const checkWebwork =
+		loginEnabled &&
+		st.webwork_cal_enabled &&
+		(Boolean(options.forceWebwork) ||
+			!st.webwork_cal_update ||
+			!hasWwCourses ||
+			now - st.webwork_cal_update > EIGHT_HOURS_MS);
+
+	const result: ScheduledUpdateResult = {
+		ok: true,
+		moodleAttempted: checkMoodle || checkWebwork,
+		moodleLoginOk: false,
+		moodleCalPropOk: Boolean(st.moodle_cal_prop && st.moodle_cal_prop !== "0"),
+		moodleCourseCount: Object.keys(st.moodle_cal_courses ?? {}).length,
+		webworkAttempted: checkWebwork,
+		webworkCourseCount: Object.keys(st.webwork_cal_courses ?? {}).length,
+		webworkEventCount: Object.keys(st.webwork_cal_events ?? {}).length,
+	};
 
 	if (checkMoodle || checkWebwork) {
 		const moodleData = st.external_enable ? await loginMoodleExternal() : await loginMoodleNormal(false);
+		result.moodleLoginOk = Boolean(moodleData?.response);
 		if (checkMoodle) {
 			let calProp = st.moodle_cal_prop;
 			if (moodleData?.response) {
-				await syncMoodleCourses(moodleData.response.CourseNames);
-				if (!calProp) calProp = await ensureMoodleCalProp(calProp);
+				const syncedCount = await syncMoodleCourses(moodleData.response.CourseNames);
+				if (syncedCount > 0) result.moodleCourseCount = syncedCount;
+				if (!calProp || calProp === "0") {
+					calProp = await ensureMoodleCalProp(calProp);
+				}
 			}
+			result.moodleCalPropOk = Boolean(calProp && calProp !== "0");
 			if (calProp && calProp !== "0") {
 				await checkMoodleCalendar(st.cal_seen, calProp, st.moodle_cal_max, st.filter_toggles);
 			}
 		}
 		if (checkWebwork && moodleData?.response) {
-			await discoverWebworkCourses(moodleData.response, st.webwork_cal_courses);
+			const wwRes = await discoverWebworkCourses(moodleData.response, st.webwork_cal_courses);
+			result.webworkCourseCount = wwRes.courseCount;
+			result.webworkEventCount = wwRes.eventCount;
 		}
 	}
 
 	if (st.cs_cal_enabled) {
 		await checkCsCalendar(st.uidn_arr, st.cs_cal_pass, st.cs_cal_seen);
 	}
+
+	return result;
+}
+
+export function runScheduledUpdate(options: {forceWebwork?: boolean} = {}): Promise<ScheduledUpdateResult> {
+	if (activeUpdatePromise) return activeUpdatePromise;
+	activeUpdatePromise = executeScheduledUpdate(options).finally(() => {
+		activeUpdatePromise = null;
+	});
+	return activeUpdatePromise;
 }

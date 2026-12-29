@@ -32,6 +32,7 @@
 					return;
 				}
 				if (!selectAccount && hasLoginHint) {
+					if (!form["passwd"]) return;
 					document.title = "TechniOne — חיבור אוטומטי";
 					form["passwd"].value = data.password;
 					form.submit();
@@ -46,7 +47,8 @@
 			} else if (
 				document.forms[0] &&
 				nextBtn &&
-				location.href === "https://login.microsoftonline.com/f1502c4c-ee2e-411c-9715-c855f6753b84/login"
+				(location.href === "https://login.microsoftonline.com/f1502c4c-ee2e-411c-9715-c855f6753b84/login" ||
+					location.pathname === "/kmsi")
 			) {
 				nextBtn.click();
 			}
@@ -128,13 +130,24 @@
 	}
 
 	function handleGrades(data: ExtendedStorageData): void {
+		const alertText = document.getElementById("lblAlert")?.textContent?.trim();
+		if (alertText) return;
 		const user = document.getElementById("Usertxt") as HTMLInputElement | null;
 		const pass = document.getElementById("Passwordtxt") as HTMLInputElement | null;
-		if (!user || !pass || !document.forms[0]) return;
+		const form = document.forms.namedItem("FormLogin") ?? document.forms[0];
+		if (!user || !pass || !form) return;
 		user.value = data.username;
 		pass.value = data.password;
-		document.forms[0].submit();
+		const eventTarget = document.getElementById("__EVENTTARGET") as HTMLInputElement | null;
+		const eventArgument = document.getElementById("__EVENTARGUMENT") as HTMLInputElement | null;
+		if (eventTarget && document.getElementById("btnSubmit")) {
+			eventTarget.value = "btnSubmit";
+			if (eventArgument) eventArgument.value = "";
+		}
+		form.submit();
 	}
+
+	if (chrome.extension.inIncognitoContext || location.protocol !== "https:") return;
 
 	const raw = (await chrome.storage.local.get({
 		username: "",

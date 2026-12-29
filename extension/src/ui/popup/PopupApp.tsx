@@ -1,8 +1,7 @@
 import {useCallback, useEffect, useMemo, useState} from "preact/hooks";
-import {normalizeCloudSyncUrl} from "../../js/cloud_sync.js";
 import {getSystemLabel, loadAllAssignments, toggleAssignmentDone} from "../../js/core/assignments.js";
 import {openHub} from "../../js/core/hub_nav.js";
-import {QUICK_JUMP_LINKS} from "../../js/core/links.js";
+import {normalizeCloudSyncUrl, QUICK_JUMP_LINKS} from "../../js/core/links.js";
 import {sendBgMessage} from "../../js/core/messages.js";
 import {setStorage, useStorage} from "../../js/core/storage.js";
 import {formatDueCountdown, formatRelativeTime, resetBadge} from "../../js/utils.js";

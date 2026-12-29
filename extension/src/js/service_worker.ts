@@ -11,8 +11,10 @@ import {runScheduledUpdate, updateVideosCache} from "./background/updaters.js";
 const CLOUD_SYNC_WATCHED_KEYS = new Set([
 	"grades",
 	"user_agenda",
+	"moodle_cal_prop",
 	"moodle_cal_finished",
 	"cs_cal_finished",
+	"webwork_cal_courses",
 	"webwork_cal_events",
 	"pinned_assignments",
 	"moodle_cal_courses",
@@ -104,11 +106,20 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
 			return true;
 
 		case "TE_update_info_now":
-			runScheduledUpdate()
-				.then(() => sendResponse({ok: true}))
+			runScheduledUpdate({forceWebwork: Boolean(message.forceWebwork)})
+				.then(sendResponse)
 				.catch((err) => {
 					console.error("TechniOne: manual update failed", err);
-					sendResponse({ok: false});
+					sendResponse({
+						ok: false,
+						moodleAttempted: false,
+						moodleLoginOk: false,
+						moodleCalPropOk: false,
+						moodleCourseCount: 0,
+						webworkAttempted: false,
+						webworkCourseCount: 0,
+						webworkEventCount: 0,
+					});
 				});
 			return true;
 

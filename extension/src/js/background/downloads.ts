@@ -2,8 +2,8 @@ import {getStorage, setStorage} from "../core/storage.js";
 import {MOODLE_BASE_URL} from "../core/links.js";
 import {notify} from "./notifications.js";
 
-const ICON_NORMAL = "../icons/technione/icon-128.png";
-const ICON_ACTIVE = "../icons/technione/icon-green.png";
+const ICON_NORMAL = "icons/technione/icon-128.png";
+const ICON_ACTIVE = "icons/technione/icon-green.png";
 
 const URL_PREFIXES = [
 	`${MOODLE_BASE_URL}/blocks/material_download/download_materialien.php?courseid=`,

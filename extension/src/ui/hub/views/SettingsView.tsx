@@ -1,7 +1,7 @@
 import {useEffect, useMemo, useRef, useState} from "preact/hooks";
 import {renderSVG} from "uqr";
-import {normalizeCloudSyncUrl} from "../../../js/cloud_sync.js";
-import {buildMailComposeUrl} from "../../../js/core/links.js";
+import type {ScheduledUpdateResult} from "../../../js/background/updaters.js";
+import {buildMailComposeUrl, normalizeCloudSyncUrl} from "../../../js/core/links.js";
 import {sendBgMessage} from "../../../js/core/messages.js";
 import {
 	decodeLegacyId,
@@ -82,6 +82,9 @@ function AccountTab({notify}: {notify: (text: string, kind?: ToastMessage["kind"
 		"uidn_arr",
 		"external_user",
 		"quick_login",
+		"enable_login",
+		"external_enable",
+		"cloud_sync_enabled",
 	]);
 	const [username, setUsername] = useState("");
 	const [emailServer, setEmailServer] = useState(true);
@@ -89,6 +92,7 @@ function AccountTab({notify}: {notify: (text: string, kind?: ToastMessage["kind"
 	const [showPass, setShowPass] = useState(false);
 	const [idn, setIdn] = useState("");
 	const [externalUser, setExternalUser] = useState(false);
+	const [saving, setSaving] = useState(false);
 	const [hydrated, setHydrated] = useState(false);
 
 	useEffect(() => {
@@ -103,26 +107,49 @@ function AccountTab({notify}: {notify: (text: string, kind?: ToastMessage["kind"
 
 	const handleSave = async (e: Event) => {
 		e.preventDefault();
-		const cleanUser = username.trim();
-		const cleanId = idn.trim();
-		const encodedPass = encodeLegacyPassword(password);
-		const encodedId = encodeLegacyId(cleanId);
-		const enableLogin = cleanUser !== "" && password !== "";
-		const externalEnable = externalUser && password !== "" && cleanId !== "";
+		if (saving) return;
+		setSaving(true);
+		try {
+			const cleanUser = username.trim();
+			const cleanId = idn.trim();
+			const encodedPass = encodeLegacyPassword(password);
+			const encodedId = encodeLegacyId(cleanId);
+			const enableLogin = cleanUser !== "" && password !== "";
+			const externalEnable = externalUser && password !== "" && cleanId !== "";
 
-		await setStorage(
-			{
-				username: cleanUser,
-				email_server: emailServer,
-				...encodedPass,
-				uidn_arr: encodedId,
-				external_user: externalUser,
-				enable_login: enableLogin,
-				external_enable: externalEnable,
-			},
-			"saveAccount"
-		);
-		notify("פרטי ההתחברות נשמרו מקומית", "ok");
+			await setStorage(
+				{
+					username: cleanUser,
+					email_server: emailServer,
+					...encodedPass,
+					uidn_arr: encodedId,
+					external_user: externalUser,
+					enable_login: enableLogin,
+					external_enable: externalEnable,
+				},
+				"saveAccount"
+			);
+
+			if ((enableLogin || externalEnable) && st.quick_login) {
+				notify("הפרטים נשמרו — מתחבר למודל ומסנכרן מקורות...", "info");
+				const updateRes = await sendBgMessage<ScheduledUpdateResult>({
+					mess_t: "TE_update_info_now",
+					forceWebwork: true,
+				});
+				if (updateRes?.moodleAttempted && !updateRes.moodleLoginOk) {
+					notify("הפרטים נשמרו, אך התחברות הרקע למודל לא הושלמה — בדוק סיסמה או פתח את מודל פעם אחת", "err");
+				} else {
+					if (st.cloud_sync_enabled) {
+						void sendBgMessage({mess_t: "TE_cloud_sync_now"});
+					}
+					notify("פרטי ההתחברות נשמרו ומקורות מודל סונכרנו בהצלחה", "ok");
+				}
+			} else {
+				notify("פרטי ההתחברות נשמרו מקומית", "ok");
+			}
+		} finally {
+			setSaving(false);
+		}
 	};
 
 	return (
@@ -136,7 +163,13 @@ function AccountTab({notify}: {notify: (text: string, kind?: ToastMessage["kind"
 				</div>
 				<Switch
 					checked={st.quick_login}
-					onChange={(val) => void setStorage({quick_login: val}, "toggleQuickLogin")}
+					onChange={(val) => {
+						void setStorage({quick_login: val}, "toggleQuickLogin").then(() => {
+							if (val && (st.enable_login || st.external_enable)) {
+								void sendBgMessage({mess_t: "TE_update_info_now", forceWebwork: true});
+							}
+						});
+					}}
 				/>
 			</div>
 
@@ -213,8 +246,8 @@ function AccountTab({notify}: {notify: (text: string, kind?: ToastMessage["kind"
 			</div>
 
 			<div style={{display: "flex", justifyContent: "flex-end"}}>
-				<button type="submit" class="btn btn-primary">
-					שמור פרטי כניסה
+				<button type="submit" class="btn btn-primary" disabled={saving}>
+					{saving ? "שומר ומסנכרן..." : "שמור פרטי כניסה"}
 				</button>
 			</div>
 		</form>
@@ -224,13 +257,21 @@ function AccountTab({notify}: {notify: (text: string, kind?: ToastMessage["kind"
 function SourcesTab({notify}: {notify: (text: string, kind?: ToastMessage["kind"]) => void}) {
 	const [st, ready] = useStorage([
 		"hw_alerts",
+		"quick_login",
+		"enable_login",
+		"external_enable",
 		"moodle_cal_enabled",
+		"moodle_cal_prop",
+		"moodle_cal_courses",
 		"cs_cal_enabled",
 		"cs_cal_pass",
 		"webwork_cal_enabled",
 		"webwork_cal_courses",
+		"webwork_cal_events",
+		"cloud_sync_enabled",
 	]);
 	const [csPass, setCsPass] = useState("");
+	const [syncingSources, setSyncingSources] = useState(false);
 	const [hydrated, setHydrated] = useState(false);
 
 	useEffect(() => {
@@ -239,7 +280,35 @@ function SourcesTab({notify}: {notify: (text: string, kind?: ToastMessage["kind"
 		setHydrated(true);
 	}, [ready, hydrated, st.cs_cal_pass]);
 
+	const loginReady = st.quick_login && (st.enable_login || st.external_enable);
+	const moodleCourseCount = Object.keys(st.moodle_cal_courses ?? {}).length;
+	const moodleConfigured = Boolean(st.moodle_cal_prop && st.moodle_cal_prop !== "0");
 	const wwCourses = Object.values(st.webwork_cal_courses ?? {}).map((c) => c.name);
+	const wwEventCount = Object.keys(st.webwork_cal_events ?? {}).length;
+
+	const triggerDiscovery = async (forceWebwork = true) => {
+		if (syncingSources) return;
+		setSyncingSources(true);
+		try {
+			const res = await sendBgMessage<ScheduledUpdateResult>({
+				mess_t: "TE_update_info_now",
+				forceWebwork,
+			});
+			if (res?.moodleAttempted && !res.moodleLoginOk) {
+				notify("התחברות הרקע למודל לא הושלמה — בדוק פרטי התחברות או פתח את מודל פעם אחת", "err");
+				return;
+			}
+			if (st.cloud_sync_enabled) {
+				await sendBgMessage({mess_t: "TE_cloud_sync_now"});
+			}
+			const parts: string[] = [];
+			if (res?.moodleCalPropOk) parts.push(`מודל (${res.moodleCourseCount} קורסים)`);
+			if (st.webwork_cal_enabled && res) parts.push(`WeBWorK (${res.webworkEventCount} מטלות)`);
+			notify(parts.length > 0 ? `סונכרן בהצלחה: ${parts.join(" · ")}` : "בדיקת המקורות הושלמה", "ok");
+		} finally {
+			setSyncingSources(false);
+		}
+	};
 
 	return (
 		<div class="card settings-stack">
@@ -254,11 +323,21 @@ function SourcesTab({notify}: {notify: (text: string, kind?: ToastMessage["kind"
 			<div class="setting-row">
 				<div class="setting-copy">
 					<span class="setting-title">מודל (Moodle)</span>
-					<span class="setting-desc">דורש הפעלה של חיבור אוטומטי.</span>
+					<span class="setting-desc">
+						{!loginReady
+							? "דורש הגדרת פרטי כניסה והפעלת חיבור אוטומטי."
+							: moodleConfigured
+								? `מחובר (${moodleCourseCount} קורסים מזוהים).`
+								: "ממתין לסנכרון ראשוני מול מודל."}
+					</span>
 				</div>
 				<Switch
 					checked={st.moodle_cal_enabled}
-					onChange={(val) => void setStorage({moodle_cal_enabled: val}, "moodleCal")}
+					onChange={(val) => {
+						void setStorage({moodle_cal_enabled: val}, "moodleCal").then(() => {
+							if (val && loginReady) void triggerDiscovery(false);
+						});
+					}}
 				/>
 			</div>
 
@@ -300,8 +379,10 @@ function SourcesTab({notify}: {notify: (text: string, kind?: ToastMessage["kind"
 							type="button"
 							class="btn btn-primary btn-sm"
 							onClick={() => {
-								void setStorage({cs_cal_pass: csPass.trim()}, "csPass");
-								notify("סיסמת היומן נשמרה", "ok");
+								void setStorage({cs_cal_pass: csPass.trim()}, "csPass").then(() => {
+									notify("סיסמת היומן נשמרה", "ok");
+									void triggerDiscovery(false);
+								});
 							}}
 						>
 							שמור סיסמה
@@ -314,14 +395,37 @@ function SourcesTab({notify}: {notify: (text: string, kind?: ToastMessage["kind"
 				<div class="setting-copy">
 					<span class="setting-title">WeBWorK</span>
 					<span class="setting-desc">
-						דורש חיבור אוטומטי.
-						{wwCourses.length > 0 ? ` קורסים שנמצאו: ${wwCourses.join(", ")}.` : " טרם נמצאו קורסים."}
+						{!loginReady
+							? "דורש הגדרת פרטי כניסה והפעלת חיבור אוטומטי."
+							: wwCourses.length > 0
+								? `קורסים שנמצאו (${wwEventCount} מטלות): ${wwCourses.join(", ")}.`
+								: "טרם נמצאו קורסים — לחץ סנכרן מקורות עכשיו."}
 					</span>
 				</div>
 				<Switch
 					checked={st.webwork_cal_enabled}
-					onChange={(val) => void setStorage({webwork_cal_enabled: val}, "wwCal")}
+					onChange={(val) => {
+						void setStorage({webwork_cal_enabled: val}, "wwCal").then(() => {
+							if (val && loginReady) void triggerDiscovery(true);
+						});
+					}}
 				/>
+			</div>
+
+			<div style={{display: "flex", justifyContent: "flex-end"}}>
+				<button
+					type="button"
+					class="btn btn-sm btn-primary"
+					disabled={syncingSources || !loginReady}
+					onClick={() => void triggerDiscovery(true)}
+				>
+					{syncingSources ? (
+						<span class="spinner" style={{width: 13, height: 13}} />
+					) : (
+						<Icon name="refresh" size={14} />
+					)}
+					<span>{syncingSources ? "מסנכרן מקורות..." : "סנכרן מקורות עכשיו"}</span>
+				</button>
 			</div>
 		</div>
 	);
@@ -794,6 +898,8 @@ function BackupTab({notify}: {notify: (text: string, kind?: ToastMessage["kind"]
 			notify(`שוחזרו ${count} הגדרות ומפתחות בהצלחה`, "ok");
 			const bytes = await chrome.storage.local.getBytesInUse(null);
 			setStorageKb(`${(bytes / 1000).toFixed(2)} KB`);
+			void sendBgMessage({mess_t: "TE_update_info_now", forceWebwork: true});
+			void sendBgMessage({mess_t: "TE_cloud_pull_now"});
 		} catch (err) {
 			console.error("TechniOne: backup import failed", err);
 			notify("קובץ הגיבוי אינו תקין", "err");

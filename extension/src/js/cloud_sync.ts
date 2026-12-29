@@ -5,6 +5,8 @@ import {
 	parseCsIcal,
 	parseMoodleIcal,
 } from "./hw_parsers.js";
+import {runScheduledUpdate} from "./background/updaters.js";
+import {normalizeCloudSyncUrl} from "./core/links.js";
 import {TE_syncGrades} from "./grades_sync.js";
 import {reverseString, xorStrings} from "./utils.js";
 import {
@@ -18,6 +20,8 @@ import {
 	type CourseNameLookupInput,
 } from "./course_names.js";
 
+export {normalizeCloudSyncUrl};
+
 const SYNC_TIMEOUT_MS = 20_000;
 const FETCH_TIMEOUT_MS = 15_000;
 const MIN_AUTO_SYNC_INTERVAL_MS = 60_000;
@@ -28,28 +32,6 @@ const SUPPRESS_AFTER_APPLY_MS = 2_000;
 let activeSyncPromise: Promise<CloudSyncStatus> | null = null;
 let debounceTimer: ReturnType<typeof setTimeout> | null = null;
 let suppressStorageUntil = 0;
-
-/** Normalize and validate the Cloudflare Worker base URL. */
-export function normalizeCloudSyncUrl(rawUrl: string): {ok: true; url: string} | {ok: false; error: string} {
-	const trimmed = (rawUrl ?? "").trim().replace(/\/+$/, "");
-	if (!trimmed) return {ok: false, error: "missing_url"};
-
-	let parsed: URL;
-	try {
-		parsed = new URL(trimmed);
-	} catch {
-		return {ok: false, error: "invalid_url"};
-	}
-
-	const isHttps = parsed.protocol === "https:";
-	const isLocalHttp =
-		parsed.protocol === "http:" && (parsed.hostname === "localhost" || parsed.hostname === "127.0.0.1");
-	if (!isHttps && !isLocalHttp) {
-		return {ok: false, error: "https_required"};
-	}
-
-	return {ok: true, url: trimmed};
-}
 
 function detectBrowser(): "chrome" | "firefox" {
 	if (chrome.runtime.getURL("").startsWith("moz-extension://")) return "firefox";
@@ -943,6 +925,51 @@ async function runCloudSync(reason: string, allowRemoteCommands = true): Promise
 				}
 			} catch (err) {
 				console.warn("TechniOne: pre-sync cloud pull failed —", err);
+			}
+
+			// If Moodle or WeBWorK is enabled locally but not yet discovered (e.g., fresh install or newly saved login),
+			// run local discovery before gathering the sync payload so sources don't stay stuck in `unconfigured`.
+			const pre = (await chrome.storage.local.get({
+				quick_login: true,
+				enable_login: false,
+				external_enable: false,
+				moodle_cal_enabled: true,
+				moodle_cal_prop: "",
+				webwork_cal_enabled: false,
+				webwork_cal_update: 0,
+				webwork_cal_courses: {},
+				webwork_cal_events: {},
+			})) as Pick<
+				StorageData,
+				| "quick_login"
+				| "enable_login"
+				| "external_enable"
+				| "moodle_cal_enabled"
+				| "moodle_cal_prop"
+				| "webwork_cal_enabled"
+				| "webwork_cal_update"
+				| "webwork_cal_courses"
+				| "webwork_cal_events"
+			>;
+			const loginReady = Boolean(pre.quick_login && (pre.enable_login || pre.external_enable));
+			const needsMoodleDiscovery =
+				loginReady && pre.moodle_cal_enabled && (!pre.moodle_cal_prop || pre.moodle_cal_prop === "0");
+			const hasWwData =
+				Object.keys(pre.webwork_cal_courses ?? {}).length > 0 ||
+				Object.keys(pre.webwork_cal_events ?? {}).length > 0;
+			const wwStaleForManual = isManual && Date.now() - (pre.webwork_cal_update ?? 0) > 15 * 60 * 1000;
+			const needsWebworkDiscovery =
+				loginReady && pre.webwork_cal_enabled && (!pre.webwork_cal_update || !hasWwData || wwStaleForManual);
+
+			if (needsMoodleDiscovery || needsWebworkDiscovery) {
+				suppressStorageUntil = Date.now() + 60_000;
+				try {
+					await runScheduledUpdate({forceWebwork: needsWebworkDiscovery});
+				} catch (err) {
+					console.warn("TechniOne: pre-sync source discovery failed —", err);
+				} finally {
+					suppressStorageUntil = Date.now() + SUPPRESS_AFTER_APPLY_MS;
+				}
 			}
 		}
 

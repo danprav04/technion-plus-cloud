@@ -17,7 +17,7 @@
 	cfBtn.addEventListener("click", () => {
 		const script = document.createElement("script");
 		script.charset = "utf-8";
-		script.src = chrome.runtime.getURL("./lib/cheesefork/share-histograms.js");
+		script.src = chrome.runtime.getURL("lib/cheesefork/share-histograms.js");
 		script.onload = () => cfBtn.remove();
 		(document.head || document.documentElement).append(script);
 	});

@@ -93,7 +93,7 @@ export const STORAGE_DEFAULTS: StorageData = {
 	cloud_sync_token: "",
 	cloud_sync_last: null,
 	cloud_sync_lock: 0,
-	cloud_autonomous_moodle: false,
+	cloud_autonomous_moodle: true,
 	cloud_assignments_cache: [],
 };
 

@@ -1,7 +1,7 @@
 import {getStorage} from "../core/storage.js";
 import {playAudioViaOffscreen} from "./offscreen_client.js";
 
-const ICON_URL = "../icons/technione/icon-128.png";
+const ICON_URL = "icons/technione/icon-128.png";
 
 export async function setBadgeState(isError: boolean): Promise<void> {
 	const bg = await chrome.action.getBadgeBackgroundColor({});
@@ -35,7 +35,7 @@ export async function notify(message: string, silent: boolean, notificationId = 
 	if (!alerts_sound) return;
 
 	if (typeof Audio !== "undefined") {
-		const audio = new Audio(chrome.runtime.getURL("../resources/notification.mp3"));
+		const audio = new Audio(chrome.runtime.getURL("resources/notification.mp3"));
 		audio.volume = notif_vol;
 		await audio.play().catch(() => {});
 	} else {

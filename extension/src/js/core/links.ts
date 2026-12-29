@@ -8,6 +8,28 @@ export interface LinkEntry {
 
 export const MOODLE_BASE_URL = "https://moodle26.technion.ac.il";
 
+/** Normalize and validate the Cloudflare Worker base URL. */
+export function normalizeCloudSyncUrl(rawUrl: string): {ok: true; url: string} | {ok: false; error: string} {
+	const trimmed = (rawUrl ?? "").trim().replace(/\/+$/, "");
+	if (!trimmed) return {ok: false, error: "missing_url"};
+
+	let parsed: URL;
+	try {
+		parsed = new URL(trimmed);
+	} catch {
+		return {ok: false, error: "invalid_url"};
+	}
+
+	const isHttps = parsed.protocol === "https:";
+	const isLocalHttp =
+		parsed.protocol === "http:" && (parsed.hostname === "localhost" || parsed.hostname === "127.0.0.1");
+	if (!isHttps && !isLocalHttp) {
+		return {ok: false, error: "https_required"};
+	}
+
+	return {ok: true, url: trimmed};
+}
+
 export const QUICK_JUMP_LINKS: {id: string; label: string; url: string; title: string}[] = [
 	{id: "moodle", label: "מודל", url: MOODLE_BASE_URL, title: "אתר הקורסים של הטכניון"},
 	{

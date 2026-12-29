@@ -12,7 +12,10 @@ export function xorStrings(str1: string, str2: string): string {
 export async function resetBadge(): Promise<void> {
 	const badgeColours = await chrome.action.getBadgeBackgroundColor({});
 	const badgeText = await chrome.action.getBadgeText({});
-	if (badgeColours[0] === 164 && badgeColours[1] === 127 && badgeColours[2] === 0 && badgeText === "!") {
+	const isInfoBadge =
+		(badgeColours[0] === 94 && badgeColours[1] === 106 && badgeColours[2] === 210) ||
+		(badgeColours[0] === 164 && badgeColours[1] === 127 && badgeColours[2] === 0);
+	if (isInfoBadge && badgeText === "!") {
 		await chrome.action.setBadgeText({text: ""});
 	}
 }
