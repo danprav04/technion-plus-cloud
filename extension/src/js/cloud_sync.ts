@@ -299,7 +299,7 @@ async function gatherCloudPayload(): Promise<{
 }> {
 	const data = (await chrome.storage.local.get({
 		quick_login: true,
-		enable_login: true,
+		enable_login: false,
 		external_enable: false,
 		moodle_cal_enabled: true,
 		moodle_cal_prop: "",
@@ -311,6 +311,7 @@ async function gatherCloudPayload(): Promise<{
 		uidn_arr: ["", ""],
 		cs_cal_finished: [],
 		webwork_cal_enabled: false,
+		webwork_cal_update: 0,
 		webwork_cal_events: {},
 		webwork_cal_courses: {},
 		user_agenda: {},
@@ -332,6 +333,7 @@ async function gatherCloudPayload(): Promise<{
 		| "uidn_arr"
 		| "cs_cal_finished"
 		| "webwork_cal_enabled"
+		| "webwork_cal_update"
 		| "webwork_cal_events"
 		| "webwork_cal_courses"
 		| "user_agenda"
@@ -512,8 +514,13 @@ async function gatherCloudPayload(): Promise<{
 	}
 
 	try {
+		const hasWebworkCourses = Object.keys(data.webwork_cal_courses ?? {}).length > 0;
+		const hasWebworkEvents = Object.keys(data.webwork_cal_events ?? {}).length > 0;
 		if (!webworkEnabled) {
 			sources.webwork = {ok: false, error: "disabled", count: 0};
+		} else if (!data.webwork_cal_update || (!hasWebworkCourses && !hasWebworkEvents)) {
+			// Never send an authoritative empty WeBWorK payload before a real scan completes.
+			sources.webwork = {ok: false, error: "unconfigured", count: 0};
 		} else {
 			const webworkItems = buildWebworkAssignments(
 				data.webwork_cal_events ?? {},
@@ -922,16 +929,36 @@ async function runCloudSync(reason: string, allowRemoteCommands = true): Promise
 	try {
 		// Two-way sync: pull existing cloud assignments/courses/grades/ua before pushing local updates.
 		let cloudHadGrades = false;
+		let cloudHadWebwork = false;
+		let cloudHadUa = false;
+		let pullOk = false;
 		if (allowRemoteCommands) {
 			try {
 				const pulled = await pullDashboardSnapshot(norm.url, token);
-				if (pulled.ok && pulled.gradesCount > 0) cloudHadGrades = true;
+				if (pulled.ok) {
+					pullOk = true;
+					cloudHadGrades = pulled.gradesCount > 0;
+					cloudHadWebwork = pulled.assignments.some((a) => a.sys === "webwork");
+					cloudHadUa = pulled.assignments.some((a) => a.sys === "ua");
+				}
 			} catch (err) {
 				console.warn("TechniOne: pre-sync cloud pull failed —", err);
 			}
 		}
 
 		const gathered = await gatherCloudPayload();
+		// Never wipe existing cloud WeBWorK or UA assignments with an empty local payload.
+		if (cloudHadWebwork && gathered.sources.webwork.ok && gathered.sources.webwork.count === 0) {
+			gathered.sources.webwork = {ok: false, error: "unconfigured", count: 0};
+		}
+		if (
+			(cloudHadUa || !pullOk) &&
+			gathered.sources.ua.ok &&
+			gathered.sources.ua.count === 0 &&
+			allowRemoteCommands
+		) {
+			gathered.sources.ua = {ok: false, error: "unconfigured", count: 0};
+		}
 		gatheredSources = gathered.sources;
 
 		const payload: {
