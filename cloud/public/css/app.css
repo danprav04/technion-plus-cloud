@@ -4451,10 +4451,19 @@ html[dir="rtl"] .switch-input:checked::after {
 .sched-c-8 { --sc: var(--sc8); --sc-bg: var(--sc8-bg); --sc-border: var(--sc8-border); --sc-text: var(--sc8-text); }
 .sched-c-9 { --sc: var(--sc9); --sc-bg: var(--sc9-bg); --sc-border: var(--sc9-border); --sc-text: var(--sc9-text); }
 
-.sched-toolbar-actions {
+.view-header-actions.sched-toolbar-actions {
 	display: flex;
+	flex-direction: row;
+	align-items: center;
+	justify-content: flex-end;
 	flex-wrap: wrap;
 	gap: 8px;
+}
+
+@media (max-width: 760px) {
+	.view-header.has-actions .view-header-actions.sched-toolbar-actions {
+		justify-content: flex-start;
+	}
 }
 
 .sched-hero-grid {
@@ -5061,14 +5070,42 @@ html[dir="rtl"] .switch-input:checked::after {
 	-webkit-overflow-scrolling: touch;
 }
 
-.sched-sw-chip {
+.sched-sw-chip-wrap {
 	flex: 0 0 auto;
-	min-width: 142px;
-	max-width: 220px;
-	padding: 7px 10px;
+	display: inline-flex;
+	align-items: stretch;
+	min-width: 146px;
+	max-width: 240px;
 	border-radius: 9px;
 	border: 1px solid var(--border-hairline);
 	background: var(--surface-subtle);
+	overflow: hidden;
+	transition:
+		transform 80ms var(--ease-snappy),
+		border-color var(--dur-fast) var(--ease-snappy),
+		background-color var(--dur-fast) var(--ease-snappy);
+}
+
+.sched-sw-chip-wrap:hover {
+	background: var(--surface-raised);
+	border-color: var(--sc-border);
+}
+
+.sched-sw-chip-wrap.is-selected {
+	border-color: var(--sc);
+	background: var(--sc-bg);
+}
+
+.sched-sw-chip-wrap.is-conflict:not(.is-selected) {
+	border-color: var(--danger-border);
+}
+
+.sched-sw-chip-main {
+	flex: 1;
+	min-width: 0;
+	padding: 7px 10px;
+	border: none;
+	background: transparent;
 	color: var(--text-primary);
 	font-family: inherit;
 	text-align: start;
@@ -5076,28 +5113,86 @@ html[dir="rtl"] .switch-input:checked::after {
 	display: flex;
 	flex-direction: column;
 	gap: 2px;
-	transition:
-		transform 80ms var(--ease-snappy),
-		border-color var(--dur-fast) var(--ease-snappy),
-		background-color var(--dur-fast) var(--ease-snappy);
 }
 
-.sched-sw-chip:hover {
-	background: var(--surface-raised);
-	border-color: var(--sc-border);
+.sched-sw-chip-main:active {
+	transform: scale(0.98);
 }
 
-.sched-sw-chip:active {
-	transform: scale(0.975);
+.sched-sw-chip-toggle {
+	flex: 0 0 28px;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	border: none;
+	border-inline-start: 1px solid var(--border-hairline);
+	background: transparent;
+	color: var(--text-tertiary);
+	font-family: inherit;
+	font-size: 14px;
+	font-weight: 600;
+	cursor: pointer;
+	transition: background-color 110ms ease, color 110ms ease;
 }
 
-.sched-sw-chip.is-selected {
-	border-color: var(--sc);
+.sched-sw-chip-toggle.is-add:hover {
 	background: var(--sc-bg);
+	color: var(--sc-text);
 }
 
-.sched-sw-chip.is-conflict:not(.is-selected) {
-	border-color: var(--danger-border);
+.sched-sw-chip-toggle.is-rem:hover {
+	background: var(--danger-soft);
+	color: var(--danger-text);
+}
+
+.sched-event-block.is-multi-option {
+	border-style: dashed;
+	border-inline-start-style: solid;
+}
+
+.sched-ev-multi-badge {
+	flex-shrink: 0;
+	font-size: 9px;
+	font-weight: 600;
+	padding: 1px 4px;
+	border-radius: 999px;
+	background: rgba(255, 255, 255, 0.14);
+	color: var(--sc-text);
+}
+
+:root[data-resolved-theme="light"] .sched-ev-multi-badge {
+	background: rgba(15, 23, 42, 0.08);
+}
+
+.sched-course-slot-pill.is-multi {
+	border-color: var(--sc-border);
+	background: var(--sc-bg);
+	color: var(--sc-text);
+}
+
+.sched-course-name-btn {
+	padding: 0;
+	margin: 0;
+	border: none;
+	background: transparent;
+	color: var(--text-primary);
+	font-family: inherit;
+	font-size: 12.5px;
+	font-weight: 600;
+	line-height: 1.3;
+	text-align: start;
+	cursor: pointer;
+	transition: color var(--dur-fast) var(--ease-snappy);
+}
+
+.sched-course-name-btn:hover {
+	color: var(--sc-text);
+	text-decoration: underline;
+	text-underline-offset: 2px;
+}
+
+.sched-course-name-btn:focus-visible {
+	border-radius: 4px;
 }
 
 .sched-sw-chip-top {
@@ -5292,8 +5387,8 @@ html[dir="rtl"] .switch-input:checked::after {
 		background: var(--surface-overlay);
 	}
 
-	.sched-sw-chip {
-		min-width: 150px;
+	.sched-sw-chip-wrap {
+		min-width: 156px;
 	}
 }
 

@@ -184,15 +184,20 @@ function computeScheduleGapAndDays(meetings) {
 function computeGroupMismatchPenalty(choicesMap) {
 	let penalty = 0;
 	const byCourse = new Map();
-	for (const unit of choicesMap.values()) {
-		if (!unit) continue;
-		const key = unit._courseNum;
+	for (const val of choicesMap.values()) {
+		const units = Array.isArray(val) ? val : val && val !== "hidden" ? [val] : [];
+		if (units.length === 0) continue;
+		const key = units[0]._courseNum;
 		let arr = byCourse.get(key);
 		if (!arr) {
 			arr = [];
 			byCourse.set(key, arr);
 		}
-		arr.push(unit.groups || []);
+		const groupUnion = new Set();
+		for (const u of units) {
+			for (const g of u.groups || []) groupUnion.add(g);
+		}
+		arr.push(Array.from(groupUnion));
 	}
 	for (const groupLists of byCourse.values()) {
 		if (groupLists.length <= 1) continue;
@@ -206,9 +211,39 @@ function computeGroupMismatchPenalty(choicesMap) {
 	return penalty;
 }
 
+export function normalizeSlotSelectionIds(pref) {
+	if (typeof pref === "number" && Number.isInteger(pref) && pref > 0) return [pref];
+	if (Array.isArray(pref)) {
+		const out = [];
+		const seen = new Set();
+		for (const id of pref) {
+			if (typeof id === "number" && Number.isInteger(id) && id > 0 && !seen.has(id)) {
+				seen.add(id);
+				out.push(id);
+			}
+		}
+		return out.sort((a, b) => a - b);
+	}
+	return [];
+}
+
+export function getChosenUnits(chosenMap, key) {
+	const val = chosenMap?.get?.(key);
+	if (!val || val === "hidden") return [];
+	return Array.isArray(val) ? val : [val];
+}
+
+function formatSlotIdsLabel(slotKey, pickedUnits, isHidden) {
+	if (isHidden) return `${slotKey}: מוסתר`;
+	if (!pickedUnits || pickedUnits.length === 0) return slotKey;
+	if (pickedUnits.length === 1) return `${slotKey} ${pickedUnits[0].eventId}`;
+	if (pickedUnits.length === 2) return `${slotKey} ${pickedUnits[0].eventId}+${pickedUnits[1].eventId}`;
+	return `${slotKey} (${pickedUnits.length})`;
+}
+
 /**
  * Solve an automatic conflict-free group selection for all visible courses while
- * respecting any user-pinned or user-hidden slot overrides in `selectedGroups`.
+ * respecting any user-pinned (single or multiple!) or user-hidden slot overrides in `selectedGroups`.
  */
 export function solveScheduleGroups(visibleCourses, selectedGroups = {}) {
 	const locked = new Map();
@@ -230,16 +265,20 @@ export function solveScheduleGroups(visibleCourses, selectedGroups = {}) {
 				continue;
 			}
 
-			if (typeof pref === "number") {
-				const matched = slot.units.find((u) => u.eventId === pref);
-				if (matched) {
-					locked.set(key, {...matched, _courseNum: slot.courseNum, _locked: true});
+			const prefIds = normalizeSlotSelectionIds(pref);
+			if (prefIds.length > 0) {
+				const matchedUnits = slot.units
+					.filter((u) => prefIds.includes(u.eventId))
+					.sort((a, b) => a.eventId - b.eventId)
+					.map((u) => ({...u, _courseNum: slot.courseNum, _locked: true}));
+				if (matchedUnits.length > 0) {
+					locked.set(key, matchedUnits);
 					continue;
 				}
 			}
 
 			if (slot.units.length === 1) {
-				locked.set(key, {...slot.units[0], _courseNum: slot.courseNum, _locked: false});
+				locked.set(key, [{...slot.units[0], _courseNum: slot.courseNum, _locked: false}]);
 				autoSolvedKeys.add(key);
 			} else if (slot.units.length > 1) {
 				decisionSlots.push({
@@ -256,10 +295,12 @@ export function solveScheduleGroups(visibleCourses, selectedGroups = {}) {
 	const fixedMeetings = [];
 	const baseMap = new Map();
 	for (const [key, val] of locked.entries()) {
-		if (val && val !== "hidden") {
+		if (Array.isArray(val) && val.length > 0) {
 			baseMap.set(key, val);
-			for (const m of val.meetings) {
-				fixedMeetings.push(m);
+			for (const u of val) {
+				for (const m of u.meetings) {
+					fixedMeetings.push(m);
+				}
 			}
 		}
 	}
@@ -302,7 +343,7 @@ export function solveScheduleGroups(visibleCourses, selectedGroups = {}) {
 		for (let i = 0; i < maxBranch; i++) {
 			const {unit, ov} = orderedUnits[i];
 			if (accOverlap + ov > bestOverlap) break;
-			const wrapped = {...unit, _courseNum: slot.courseNum, _locked: false};
+			const wrapped = [{...unit, _courseNum: slot.courseNum, _locked: false}];
 			currentMap.set(slot.key, wrapped);
 			const prevLen = currentMeetings.length;
 			for (const m of unit.meetings) currentMeetings.push(m);
@@ -327,7 +368,7 @@ export function solveScheduleGroups(visibleCourses, selectedGroups = {}) {
 				(a, b) => unitOverlapMinutesWithList(a, placed) - unitOverlapMinutesWithList(b, placed) || a.eventId - b.eventId
 			)[0];
 			if (pick) {
-				bestAssignments.set(slot.key, {...pick, _courseNum: slot.courseNum, _locked: false});
+				bestAssignments.set(slot.key, [{...pick, _courseNum: slot.courseNum, _locked: false}]);
 				for (const m of pick.meetings) placed.push(m);
 			}
 		}
@@ -340,38 +381,45 @@ export function solveScheduleGroups(visibleCourses, selectedGroups = {}) {
 	const events = [];
 	const courseByNum = new Map(visibleCourses.map((c) => [c.courseNum, c]));
 
-	for (const [key, unit] of bestAssignments.entries()) {
-		if (!unit || unit === "hidden") continue;
-		const course = courseByNum.get(unit._courseNum);
-		if (!course) continue;
-		for (let mIdx = 0; mIdx < unit.meetings.length; mIdx++) {
-			const m = unit.meetings[mIdx];
-			events.push({
-				id: `${course.courseNum}|${unit.slotKey}|${unit.eventId}|${mIdx}`,
-				slotKey: unit.slotKey,
-				choiceKey: key,
-				type: unit.type,
-				eventId: unit.eventId,
-				groups: unit.groups || [],
-				isLocked: Boolean(unit._locked),
-				isAuto: autoSolvedKeys.has(key),
-				courseNum: course.courseNum,
-				courseName: course.courseName,
-				points: course.points,
-				faculty: course.faculty,
-				notes: course.notes,
-				url: course.url,
-				meta: course.meta,
-				day: m.day,
-				start: m.start,
-				end: m.end,
-				startMin: m.startMin,
-				endMin: m.endMin,
-				building: m.building,
-				room: m.room,
-				staff: m.staff,
-				conflictsWith: [],
-			});
+	for (const [key, unitsVal] of bestAssignments.entries()) {
+		const units = Array.isArray(unitsVal) ? unitsVal : unitsVal && unitsVal !== "hidden" ? [unitsVal] : [];
+		if (units.length === 0) continue;
+		const isMultiOption = units.length > 1;
+		for (const unit of units) {
+			const course = courseByNum.get(unit._courseNum);
+			if (!course) continue;
+			for (let mIdx = 0; mIdx < unit.meetings.length; mIdx++) {
+				const m = unit.meetings[mIdx];
+				events.push({
+					id: `${course.courseNum}|${unit.slotKey}|${unit.eventId}|${mIdx}`,
+					slotKey: unit.slotKey,
+					choiceKey: key,
+					type: unit.type,
+					eventId: unit.eventId,
+					groups: unit.groups || [],
+					isLocked: Boolean(unit._locked),
+					isAuto: autoSolvedKeys.has(key),
+					isMultiOption,
+					multiOptionCount: units.length,
+					courseNum: course.courseNum,
+					courseName: course.courseName,
+					points: course.points,
+					faculty: course.faculty,
+					notes: course.notes,
+					url: course.url,
+					meta: course.meta,
+					day: m.day,
+					start: m.start,
+					end: m.end,
+					startMin: m.startMin,
+					endMin: m.endMin,
+					building: m.building,
+					room: m.room,
+					staff: m.staff,
+					conflictsWith: [],
+					overlapsSameSlot: false,
+				});
+			}
 		}
 	}
 
@@ -381,9 +429,15 @@ export function solveScheduleGroups(visibleCourses, selectedGroups = {}) {
 			const a = events[i];
 			const b = events[j];
 			if (meetingOverlapMinutes(a, b) > 0) {
-				if (!a.conflictsWith.includes(b.courseName)) a.conflictsWith.push(b.courseName);
-				if (!b.conflictsWith.includes(a.courseName)) b.conflictsWith.push(a.courseName);
-				conflictPairs.add(`${a.courseNum}|${a.slotKey}::${b.courseNum}|${b.slotKey}`);
+				if (a.choiceKey === b.choiceKey) {
+					// Deliberately pinned parallel group options of the same course & slot
+					a.overlapsSameSlot = true;
+					b.overlapsSameSlot = true;
+				} else {
+					if (!a.conflictsWith.includes(b.courseName)) a.conflictsWith.push(b.courseName);
+					if (!b.conflictsWith.includes(a.courseName)) b.conflictsWith.push(a.courseName);
+					conflictPairs.add(`${a.courseNum}|${a.slotKey}::${b.courseNum}|${b.slotKey}`);
+				}
 			}
 		}
 	}
@@ -401,11 +455,11 @@ export function solveScheduleGroups(visibleCourses, selectedGroups = {}) {
  * active meetings, and apply optional `freeOnly` and `dayFilter` filters.
  */
 export function evaluateSlotUnits(course, slotKey, activeEvents, chosenMap, {freeOnly = false, dayFilter = null} = {}) {
-	if (!course || !slotKey) return {all: [], filtered: [], freeCount: 0, daySet: new Set()};
+	if (!course || !slotKey) return {all: [], filtered: [], freeCount: 0, activeEventIds: new Set(), daySet: new Set()};
 	const rawUnits = (course.lessons || []).filter((u) => u.slotKey === slotKey);
 	const otherMeetings = activeEvents.filter((ev) => ev.courseNum !== course.courseNum || ev.slotKey !== slotKey);
-	const currentUnit = chosenMap.get(`${course.courseNum}|${slotKey}`);
-	const activeEventId = currentUnit && currentUnit !== "hidden" ? currentUnit.eventId : null;
+	const currentUnits = getChosenUnits(chosenMap, `${course.courseNum}|${slotKey}`);
+	const activeEventIds = new Set(currentUnits.map((u) => u.eventId));
 
 	const daySet = new Set();
 	let freeCount = 0;
@@ -421,7 +475,7 @@ export function evaluateSlotUnits(course, slotKey, activeEvents, chosenMap, {fre
 		}
 		const isFree = conflicts.length === 0;
 		if (isFree) freeCount++;
-		const isSelected = activeEventId !== null && u.eventId === activeEventId;
+		const isSelected = activeEventIds.has(u.eventId);
 		return {
 			unit: u,
 			conflicts,
@@ -448,7 +502,7 @@ export function evaluateSlotUnits(course, slotKey, activeEvents, chosenMap, {fre
 		return true;
 	});
 
-	return {all, filtered, freeCount, activeEventId, daySet};
+	return {all, filtered, freeCount, activeEventIds, daySet};
 }
 
 function layoutDayEvents(dayEvents) {
@@ -876,18 +930,15 @@ function renderQuickSwitcherBar(state, course, slotKey, evalResult, chosen, colo
 	const showFilters = totalUnits > 3;
 	const showCycleBtns = activeUnits.length > 1;
 	const isSportCourse = slotKey === "ספורט";
+	const selectedCount = evalResult?.activeEventIds?.size ?? 0;
+	const isMultiActive = Boolean(state.schedMultiMode) || selectedCount > 1;
 
 	const slotTabsHtml = slots
 		.map((s) => {
 			const isActive = s.slotKey === slotKey;
 			const isHidden = coursePrefs[s.slotKey] === "hidden";
-			const picked = chosen.get(`${course.courseNum}|${s.slotKey}`);
-			const pickedId = picked && picked !== "hidden" ? picked.eventId : null;
-			const label = isHidden
-				? `${s.slotKey}: מוסתר`
-				: pickedId !== null
-					? `${s.slotKey} ${pickedId}`
-					: s.slotKey;
+			const pickedUnits = getChosenUnits(chosen, `${course.courseNum}|${s.slotKey}`);
+			const label = formatSlotIdsLabel(s.slotKey, pickedUnits, isHidden);
 			return `
 				<button
 					type="button"
@@ -901,19 +952,35 @@ function renderQuickSwitcherBar(state, course, slotKey, evalResult, chosen, colo
 		})
 		.join("");
 
-	const filtersHtml = showFilters
-		? `
-			<div class="sched-sw-filters">
-				<div class="sched-sw-filter-group">
-					<button type="button" class="sched-sw-fchip ${!state.schedAltFreeOnly ? "active" : ""}" data-sched-alt-free="0">
-						הכל <span class="tnum">${totalUnits}</span>
-					</button>
-					<button type="button" class="sched-sw-fchip ${state.schedAltFreeOnly ? "active" : ""}" data-sched-alt-free="1">
-						<span class="sched-dot-free"></span>רק פנויות <span class="tnum">${freeCount}</span>
-					</button>
+	const multiModeToggleHtml =
+		totalUnits > 1
+			? `
+				<div class="sched-sw-filter-group sched-sw-mode-toggle" role="group" aria-label="מצב בחירת קבוצות">
+					<button type="button" class="sched-sw-fchip ${!isMultiActive ? "active" : ""}" data-sched-multi-mode="0" title="לחיצה מחליפה את הקבוצה הנוכחית">יחיד</button>
+					<button type="button" class="sched-sw-fchip ${isMultiActive ? "active" : ""}" data-sched-multi-mode="1" title="אפשר לשים כמה קבוצות במקביל על המערכת (או להחזיק Ctrl)">כפול (${selectedCount})</button>
 				</div>
+			`
+			: "";
+
+	const filtersHtml =
+		showFilters || multiModeToggleHtml
+			? `
+			<div class="sched-sw-filters">
+				${multiModeToggleHtml}
 				${
-					dayList.length > 1
+					showFilters
+						? `<div class="sched-sw-filter-group">
+								<button type="button" class="sched-sw-fchip ${!state.schedAltFreeOnly ? "active" : ""}" data-sched-alt-free="0">
+									הכל <span class="tnum">${totalUnits}</span>
+								</button>
+								<button type="button" class="sched-sw-fchip ${state.schedAltFreeOnly ? "active" : ""}" data-sched-alt-free="1">
+									<span class="sched-dot-free"></span>רק פנויות <span class="tnum">${freeCount}</span>
+								</button>
+							</div>`
+						: ""
+				}
+				${
+					showFilters && dayList.length > 1
 						? `<div class="sched-sw-filter-group">
 								<button type="button" class="sched-sw-fchip ${state.schedAltDayFilter === null ? "active" : ""}" data-sched-alt-day="">כל הימים</button>
 								${dayList
@@ -926,7 +993,7 @@ function renderQuickSwitcherBar(state, course, slotKey, evalResult, chosen, colo
 						: ""
 				}
 				${
-					showCycleBtns
+					showFilters && showCycleBtns
 						? `<div class="sched-sw-cycle">
 								<button type="button" class="icon-btn sched-sw-cycle-btn" data-sched-cycle-group="-1" title="קבוצה קודמת" aria-label="קבוצה קודמת">${ICONS.chevronRight}</button>
 								<button type="button" class="icon-btn sched-sw-cycle-btn" data-sched-cycle-group="1" title="קבוצה הבאה" aria-label="קבוצה הבאה">${ICONS.chevronLeft}</button>
@@ -935,7 +1002,7 @@ function renderQuickSwitcherBar(state, course, slotKey, evalResult, chosen, colo
 				}
 			</div>
 		`
-		: "";
+			: "";
 
 	let chipsHtml = "";
 	if (activeUnits.length === 0) {
@@ -960,37 +1027,48 @@ function renderQuickSwitcherBar(state, course, slotKey, evalResult, chosen, colo
 				const bundleSub = !isSportCourse && u.groups?.length && !(u.groups.length === 1 && u.groups[0] === u.eventId)
 					? `ק׳ ${u.groups.slice(0, 3).join(",")}${u.groups.length > 3 ? "…" : ""}`
 					: "";
+				const toggleKey = `${course.courseNum}|${u.slotKey}|${u.eventId}`;
+				const showPlusBtn = totalUnits > 1 && !entry.isSelected;
+				const showMinusBtn = entry.isSelected && selectedCount > 1;
+				const replaceAttr = !isMultiActive && !entry.isSelected ? `data-sched-hover-slot="${escapeHtml(slotMatchKey)}"` : "";
 
 				return `
-					<button
-						type="button"
-						class="sched-sw-chip ${entry.isSelected ? "is-selected" : ""} ${!entry.isFree ? "is-conflict" : ""}"
-						data-sched-pick-group="${escapeHtml(course.courseNum)}"
-						data-sched-pick-slot="${escapeHtml(u.slotKey)}"
-						data-sched-pick-event="${u.eventId}"
-						data-sched-hover-ghost="${escapeHtml(ghostKey)}"
-						data-sched-hover-slot="${escapeHtml(slotMatchKey)}"
-						title="${escapeHtml([`${u.type} ${u.eventId}`, times, loc, firstM?.staff, entry.isFree ? "פנוי" : `מתנגש עם ${entry.conflicts.join(", ")}`].filter(Boolean).join(" • "))}"
-					>
-						<div class="sched-sw-chip-top">
-							<span class="sched-sw-dot ${dotCls}"></span>
-							<span class="sched-sw-num tnum">${escapeHtml(groupTitle)}</span>
-							${bundleSub ? `<span class="sched-sw-bundle tnum">${escapeHtml(bundleSub)}</span>` : ""}
+					<div class="sched-sw-chip-wrap ${entry.isSelected ? "is-selected" : ""} ${!entry.isFree ? "is-conflict" : ""}" data-sched-hover-ghost="${escapeHtml(ghostKey)}" ${replaceAttr}>
+						<button
+							type="button"
+							class="sched-sw-chip-main"
+							data-sched-pick-group="${escapeHtml(course.courseNum)}"
+							data-sched-pick-slot="${escapeHtml(u.slotKey)}"
+							data-sched-pick-event="${u.eventId}"
+							title="${escapeHtml([`${u.type} ${u.eventId}`, times, loc, firstM?.staff, entry.isFree ? "פנוי" : `מתנגש עם ${entry.conflicts.join(", ")}`, isMultiActive ? "לחצו להוספה/הסרה" : "לחצו לבחירה (או + להוספה במקביל)"].filter(Boolean).join(" • "))}"
+						>
+							<div class="sched-sw-chip-top">
+								<span class="sched-sw-dot ${dotCls}"></span>
+								<span class="sched-sw-num tnum">${escapeHtml(groupTitle)}</span>
+								${bundleSub ? `<span class="sched-sw-bundle tnum">${escapeHtml(bundleSub)}</span>` : ""}
+								${
+									entry.isSelected
+										? `<span class="sched-sw-tag is-sel">${selectedCount > 1 ? "מוצגת" : "נבחרה"}</span>`
+										: entry.isFree
+											? ""
+											: `<span class="sched-sw-tag is-bad">מתנגש</span>`
+								}
+							</div>
+							<div class="sched-sw-chip-time tnum">${escapeHtml(times)}</div>
 							${
-								entry.isSelected
-									? `<span class="sched-sw-tag is-sel">נבחרה</span>`
-									: entry.isFree
-										? ""
-										: `<span class="sched-sw-tag is-bad">מתנגש</span>`
+								staff || loc
+									? `<div class="sched-sw-chip-sub">${escapeHtml([staff, loc].filter(Boolean).join(" • "))}</div>`
+									: ""
 							}
-						</div>
-						<div class="sched-sw-chip-time tnum">${escapeHtml(times)}</div>
+						</button>
 						${
-							staff || loc
-								? `<div class="sched-sw-chip-sub">${escapeHtml([staff, loc].filter(Boolean).join(" • "))}</div>`
-								: ""
+							showPlusBtn
+								? `<button type="button" class="sched-sw-chip-toggle is-add" data-sched-toggle-group="${escapeHtml(toggleKey)}" title="הוסף קבוצה זו במקביל" aria-label="הוסף קבוצה ${u.eventId} במקביל">+</button>`
+								: showMinusBtn
+									? `<button type="button" class="sched-sw-chip-toggle is-rem" data-sched-toggle-group="${escapeHtml(toggleKey)}" title="הסר קבוצה זו" aria-label="הסר קבוצה ${u.eventId}">×</button>`
+									: ""
 						}
-					</button>
+					</div>
 				`;
 			})
 			.join("");
@@ -1393,17 +1471,17 @@ export function renderScheduleView(state) {
 							return `
 								<button
 									type="button"
-									class="sched-event-block sched-c-${cIdx} ${hasConflict ? "has-conflict" : ""} ${ev.isLocked ? "is-locked" : ""} ${isActiveSlot ? "is-active-slot" : ""} ${isPreviewDim ? "is-dimmed" : ""}"
+									class="sched-event-block sched-c-${cIdx} ${hasConflict ? "has-conflict" : ""} ${ev.isLocked ? "is-locked" : ""} ${ev.isMultiOption ? "is-multi-option" : ""} ${isActiveSlot ? "is-active-slot" : ""} ${isPreviewDim ? "is-dimmed" : ""}"
 									style="top: ${top}px; height: ${height}px; inset-inline-start: calc(${startPct}% + 2px); width: calc(${widthPct}% - 4px);"
 									data-sched-pick-block="${escapeHtml(ev.courseNum)}|${escapeHtml(ev.slotKey)}"
 									data-group-key="${escapeHtml(groupKey)}"
 									data-slot-key="${escapeHtml(slotMatchKey)}"
 									data-event-course="${escapeHtml(ev.courseNum)}"
-									title="${escapeHtml(`${ev.courseName} — ${ev.type} ${ev.eventId}${loc ? ` • ${loc}` : ""}${ev.staff ? ` • ${ev.staff}` : ""}${hasConflict ? ` (מתנגש עם: ${ev.conflictsWith.join(", ")})` : " — לחצו להחלפת קבוצה"}`)}"
+									title="${escapeHtml(`${ev.courseName} — ${ev.type} ${ev.eventId}${loc ? ` • ${loc}` : ""}${ev.staff ? ` • ${ev.staff}` : ""}${hasConflict ? ` (מתנגש עם: ${ev.conflictsWith.join(", ")})` : ev.isMultiOption ? " (אפשרות מקבילה)" : " — לחצו להחלפת קבוצה"}`)}"
 								>
 									<div class="sched-ev-header">
 										<span class="sched-ev-type">${escapeHtml(ev.type)} ${ev.eventId}</span>
-										${hasConflict ? `<span class="sched-ev-conflict-dot" title="מתנגש עם ${escapeHtml(ev.conflictsWith.join(", "))}">!</span>` : ""}
+										${hasConflict ? `<span class="sched-ev-conflict-dot" title="מתנגש עם ${escapeHtml(ev.conflictsWith.join(", "))}">!</span>` : ev.isMultiOption ? `<span class="sched-ev-multi-badge" title="אחת מכמה קבוצות מוצגות במקביל">מקביל</span>` : ""}
 									</div>
 									<div class="sched-ev-name">${escapeHtml(ev.courseName)}</div>
 									${!isCompact && loc ? `<div class="sched-ev-loc">${escapeHtml(loc)}</div>` : ""}
@@ -1545,8 +1623,7 @@ export function renderScheduleView(state) {
 							const slotPillsHtml = slots
 								.map((s) => {
 									const isHidden = coursePrefs[s.slotKey] === "hidden";
-									const picked = chosen.get(`${c.courseNum}|${s.slotKey}`);
-									const pickedId = picked && picked !== "hidden" ? picked.eventId : null;
+									const pickedUnits = getChosenUnits(chosen, `${c.courseNum}|${s.slotKey}`);
 									const hasConflict =
 										!isHidden &&
 										events.some(
@@ -1557,16 +1634,12 @@ export function renderScheduleView(state) {
 										);
 									const isActivePill = isActiveCourse && activeSlotKey === s.slotKey;
 									const hasMultiple = s.units.length > 1;
-									const text = isHidden
-										? `${s.slotKey}: מוסתר`
-										: pickedId !== null
-											? `${s.slotKey} ${pickedId}`
-											: s.slotKey;
+									const text = formatSlotIdsLabel(s.slotKey, pickedUnits, isHidden);
 
 									return `
 										<button
 											type="button"
-											class="sched-course-slot-pill ${isActivePill ? "is-active" : ""} ${isHidden ? "is-hidden" : ""} ${hasConflict ? "is-conflict" : ""}"
+											class="sched-course-slot-pill ${isActivePill ? "is-active" : ""} ${isHidden ? "is-hidden" : ""} ${hasConflict ? "is-conflict" : ""} ${pickedUnits.length > 1 ? "is-multi" : ""}"
 											data-sched-pick-block="${escapeHtml(c.courseNum)}|${escapeHtml(s.slotKey)}"
 											title="${escapeHtml(isHidden ? "לחצו להצגה או שחזור" : hasMultiple ? "לחצו להחלפת קבוצה" : "לחצו לפרטים או הסתרה")}"
 										>
@@ -1585,7 +1658,14 @@ export function renderScheduleView(state) {
 											<span class="sched-origin-pill ${c.origin === "manual" ? "is-manual" : ""}">${ORIGIN_LABELS[c.origin] || "Moodle"}</span>
 											<span class="sched-pts-tag tnum">${escapeHtml(formatPoints(c.points))} נק״ז</span>
 										</div>
-										<div class="sched-course-name">${escapeHtml(c.courseName)}</div>
+										<button
+											type="button"
+											class="sched-course-name-btn"
+											${hasNoLessons ? `data-sched-open-info="${escapeHtml(c.courseNum)}"` : `data-sched-pick-block="${escapeHtml(c.courseNum)}|"`}
+											title="${escapeHtml(hasNoLessons ? "לחצו לפרטי הקורס ומבחנים" : "לחצו לפתיחת האפשרויות והקבוצות של הקורס")}"
+										>
+											<span>${escapeHtml(c.courseName)}</span>
+										</button>
 										${
 											hasNoLessons
 												? `<div class="sched-course-flags"><span class="sched-flag-muted">ללא שעות במערכת</span></div>`

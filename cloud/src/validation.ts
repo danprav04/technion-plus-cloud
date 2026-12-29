@@ -632,7 +632,7 @@ export function validateSchedulePrefsPayload(raw: unknown): Partial<SchedulePref
 			if (!isPlainObject(slotsVal)) {
 				throw new ValidationError(`selectedGroups.${courseNum} must be an object`);
 			}
-			const cleanSlots: Record<string, number | "hidden"> = {};
+			const cleanSlots: Record<string, number | number[] | "hidden"> = {};
 			const slotEntries = Object.entries(slotsVal);
 			if (slotEntries.length > 20) {
 				throw new ValidationError(`selectedGroups.${courseNum} exceeds max slots limit`);
@@ -644,6 +644,19 @@ export function validateSchedulePrefsPayload(raw: unknown): Partial<SchedulePref
 					cleanSlots[slotKey] = "hidden";
 				} else if (typeof pickVal === "number" && Number.isInteger(pickVal) && pickVal > 0 && pickVal <= 9999) {
 					cleanSlots[slotKey] = pickVal;
+				} else if (Array.isArray(pickVal)) {
+					if (pickVal.length === 0 || pickVal.length > 10) {
+						throw new ValidationError(`invalid multi-group selection length for ${courseNum}.${slotKey}`);
+					}
+					const uniqueIds = new Set<number>();
+					for (const rawId of pickVal) {
+						if (typeof rawId !== "number" || !Number.isInteger(rawId) || rawId <= 0 || rawId > 9999) {
+							throw new ValidationError(`invalid group id in ${courseNum}.${slotKey}`);
+						}
+						uniqueIds.add(rawId);
+					}
+					const sortedIds = Array.from(uniqueIds).sort((a, b) => a - b);
+					cleanSlots[slotKey] = sortedIds.length === 1 ? sortedIds[0] : sortedIds;
 				} else {
 					throw new ValidationError(`invalid group selection for ${courseNum}.${slotKey}`);
 				}

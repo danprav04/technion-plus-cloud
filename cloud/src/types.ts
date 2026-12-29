@@ -324,8 +324,10 @@ export interface ScheduleCourseItem {
 	updatedAt: number;
 }
 
+export type ScheduleSlotSelection = number | number[] | "hidden";
+
 export interface SchedulePrefs {
-	selectedGroups: Record<string, Record<string, number | "hidden">>;
+	selectedGroups: Record<string, Record<string, ScheduleSlotSelection>>;
 	hiddenCourses: string[];
 	manualCourses: string[];
 }

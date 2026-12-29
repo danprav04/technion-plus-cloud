@@ -92,6 +92,7 @@ const state = {
 	schedActiveSlotKey: null,
 	schedAltFreeOnly: false,
 	schedAltDayFilter: null,
+	schedMultiMode: false,
 	schedDetailCourseNum: null,
 	schedAddModalOpen: false,
 	schedSearchQuery: "",
@@ -1069,13 +1070,51 @@ function getCurrentSchedulePrefsClone() {
 	const raw = state.data?.schedule?.prefs ?? {selectedGroups: {}, hiddenCourses: [], manualCourses: []};
 	const selectedGroups = {};
 	for (const [cNum, slots] of Object.entries(raw.selectedGroups ?? {})) {
-		selectedGroups[cNum] = {...(slots || {})};
+		const copySlots = {};
+		for (const [sKey, val] of Object.entries(slots || {})) {
+			copySlots[sKey] = Array.isArray(val) ? [...val] : val;
+		}
+		selectedGroups[cNum] = copySlots;
 	}
 	return {
 		selectedGroups,
 		hiddenCourses: [...(raw.hiddenCourses ?? [])],
 		manualCourses: [...(raw.manualCourses ?? [])],
 	};
+}
+
+function toggleGroupInSlotPrefs(prefs, cNum, sKey, evId) {
+	if (!prefs.selectedGroups[cNum]) prefs.selectedGroups[cNum] = {};
+	const currentVal = prefs.selectedGroups[cNum][sKey];
+	const chosenUnits = state._scheduleChosen?.get?.(`${cNum}|${sKey}`);
+	const currentIds =
+		typeof currentVal === "number"
+			? [currentVal]
+			: Array.isArray(currentVal)
+				? [...currentVal]
+				: Array.isArray(chosenUnits)
+					? chosenUnits.map((u) => u.eventId)
+					: chosenUnits && chosenUnits !== "hidden"
+						? [chosenUnits.eventId]
+						: [];
+
+	const set = new Set(currentIds);
+	let action = "added";
+	if (set.has(evId)) {
+		if (set.size <= 1) {
+			return {changed: false, action: "keep_one", ids: Array.from(set)};
+		}
+		set.delete(evId);
+		action = "removed";
+	} else {
+		if (set.size >= 10) {
+			return {changed: false, action: "limit", ids: Array.from(set)};
+		}
+		set.add(evId);
+	}
+	const sorted = Array.from(set).sort((a, b) => a - b);
+	prefs.selectedGroups[cNum][sKey] = sorted.length === 1 ? sorted[0] : sorted;
+	return {changed: true, action, ids: sorted};
 }
 
 async function applySchedulePrefsUpdate(mutator, {toastMsg = null, recordUndo = true, allowUndoToast = true, onSuccess = null} = {}) {
@@ -1770,7 +1809,11 @@ function bindEvents() {
 				(prefs) => {
 					prefs.selectedGroups = {};
 					for (const [k, v] of Object.entries(preset.prefs.selectedGroups ?? {})) {
-						prefs.selectedGroups[k] = {...(v || {})};
+						const slotCopy = {};
+						for (const [sk, sv] of Object.entries(v || {})) {
+							slotCopy[sk] = Array.isArray(sv) ? [...sv] : sv;
+						}
+						prefs.selectedGroups[k] = slotCopy;
 					}
 					prefs.hiddenCourses = [...(preset.prefs.hiddenCourses ?? [])];
 					prefs.manualCourses = [...(preset.prefs.manualCourses ?? [])];
@@ -1875,6 +1918,45 @@ function bindEvents() {
 			state.schedAltFreeOnly = false;
 			state.schedAltDayFilter = null;
 			renderScheduleView(state);
+			if (!isSame && window.innerWidth <= 1120 && window.innerWidth > 760) {
+				requestAnimationFrame(() => {
+					document.querySelector(".sched-switcher-bar")?.scrollIntoView({behavior: "smooth", block: "nearest"});
+				});
+			}
+			return;
+		}
+		const multiModeBtn = e.target.closest("[data-sched-multi-mode]");
+		if (multiModeBtn) {
+			state.schedMultiMode = multiModeBtn.dataset.schedMultiMode === "1";
+			renderScheduleView(state);
+			return;
+		}
+		const toggleGroupBtn = e.target.closest("[data-sched-toggle-group]");
+		if (toggleGroupBtn) {
+			const [cNum, sKey, rawEvId] = toggleGroupBtn.dataset.schedToggleGroup.split("|");
+			const evId = Number(rawEvId);
+			state.schedActiveCourseNum = cNum;
+			state.schedActiveSlotKey = sKey;
+			let outcome = null;
+			applySchedulePrefsUpdate(
+				(prefs) => {
+					outcome = toggleGroupInSlotPrefs(prefs, cNum, sKey, evId);
+				},
+				{toastMsg: null}
+			);
+			if (outcome?.action === "added") {
+				showToast(`הוספת את ${sKey} ${evId} במקביל (${outcome.ids.join(" + ")})`, {
+					actionLabel: "בטל",
+					onAction: () => undoLastScheduleChange(),
+				});
+			} else if (outcome?.action === "removed") {
+				showToast(`הסרת את ${sKey} ${evId}`, {
+					actionLabel: "בטל",
+					onAction: () => undoLastScheduleChange(),
+				});
+			} else if (outcome?.action === "limit") {
+				showToast("אפשר להציג עד 10 קבוצות במקביל");
+			}
 			return;
 		}
 		const selectSlotBtn = e.target.closest("[data-sched-select-slot]");
@@ -1931,9 +2013,41 @@ function bindEvents() {
 			const cNum = pickGroupBtn.dataset.schedPickGroup;
 			const sKey = pickGroupBtn.dataset.schedPickSlot;
 			const evId = Number(pickGroupBtn.dataset.schedPickEvent);
-			// Keep Quick Group Bar open so user can keep testing 11 → 12 → 13 effortlessly!
 			state.schedActiveCourseNum = cNum;
 			state.schedActiveSlotKey = sKey;
+
+			const curPrefVal = state.data?.schedule?.prefs?.selectedGroups?.[cNum]?.[sKey];
+			const wantsToggle =
+				e.ctrlKey ||
+				e.metaKey ||
+				e.shiftKey ||
+				state.schedMultiMode ||
+				(Array.isArray(curPrefVal) && curPrefVal.length > 1);
+
+			if (wantsToggle) {
+				let outcome = null;
+				applySchedulePrefsUpdate(
+					(prefs) => {
+						outcome = toggleGroupInSlotPrefs(prefs, cNum, sKey, evId);
+					},
+					{toastMsg: null}
+				);
+				if (outcome?.action === "added") {
+					showToast(`הוספת את ${sKey} ${evId} במקביל (${outcome.ids.join(" + ")})`, {
+						actionLabel: "בטל",
+						onAction: () => undoLastScheduleChange(),
+					});
+				} else if (outcome?.action === "removed") {
+					showToast(`הסרת את ${sKey} ${evId}`, {
+						actionLabel: "בטל",
+						onAction: () => undoLastScheduleChange(),
+					});
+				} else if (outcome?.action === "keep_one") {
+					showToast("כדי להסתיר את הקבוצה היחידה לחצו על 'הסתר'");
+				}
+				return;
+			}
+
 			applySchedulePrefsUpdate(
 				(prefs) => {
 					if (!prefs.selectedGroups[cNum]) prefs.selectedGroups[cNum] = {};
