@@ -4,14 +4,31 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "setup": "node scripts/setup.mjs",
     "dev": "wrangler dev",
-    "deploy": "wrangler deploy",
-    "db:migrate:local": "wrangler d1 migrations apply technion-plus-db --local",
-    "db:migrate:remote": "wrangler d1 migrations apply technion-plus-db --remote",
+    "deploy": "npm run db:migrate:remote && wrangler deploy",
+    "db:migrate:local": "wrangler d1 migrations apply DB --local",
+    "db:migrate:remote": "wrangler d1 migrations apply DB --remote -y",
     "typecheck": "tsc --noEmit",
     "icons": "node scripts/make-icons.mjs",
     "vapid:gen": "node scripts/gen-vapid.mjs",
     "vendor:jsqr": "node -e \"require('node:fs').copyFileSync('node_modules/jsqr/dist/jsQR.js','public/js/vendor/jsqr.js')\""
+  },
+  "cloudflare": {
+    "bindings": {
+      "SYNC_TOKEN": {
+        "description": "Required personal access token (e.g., generate with `node -e \"console.log('tpp_' + require('crypto').randomBytes(24).toString('base64url'))\"`). Paste the same token into the TechniOne extension."
+      },
+      "VAPID_PUBLIC_KEY": {
+        "description": "Optional Web Push VAPID public key (generate with `npm run vapid:gen`). Required only for push notifications."
+      },
+      "VAPID_PRIVATE_KEY": {
+        "description": "Optional Web Push VAPID private key (generate with `npm run vapid:gen`). Required only for push notifications."
+      },
+      "FEED_ENCRYPTION_KEY": {
+        "description": "Optional 32-byte base64url AES-256-GCM key (generate with `node -e \"console.log(require('crypto').randomBytes(32).toString('base64url'))\"`). Required only for autonomous Moodle cloud sync."
+      }
+    }
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^4.20250418.0",

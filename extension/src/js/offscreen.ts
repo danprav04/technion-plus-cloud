@@ -74,7 +74,6 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
 		GenerateUrlValue: () => doc.querySelector<HTMLInputElement>("[name='generateurl']")?.value,
 		CalendarURL: () => doc.querySelector<HTMLInputElement>("#calendarexporturl")?.value,
 		UserText: () => doc.querySelector(".usertext")?.textContent,
-		HWList: () => doc.activeElement?.innerHTML.split("BEGIN:VEVENT") ?? [],
 	};
 
 	const result: Record<string, unknown> = {};

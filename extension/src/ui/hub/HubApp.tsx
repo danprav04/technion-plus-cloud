@@ -74,7 +74,7 @@ export function HubApp() {
 	};
 
 	const cloudBadge = (() => {
-		if (!st.cloud_sync_enabled) return {dot: "dot-warn", label: "סנכרון כבוי"};
+		if (!st.cloud_sync_enabled) return {dot: "", label: "מצב מקומי"};
 		if (!st.cloud_sync_last) return {dot: "dot-warn", label: "ממתין לסנכרון"};
 		if (st.cloud_sync_last.ok) return {dot: "dot-ok", label: `סונכרן ${formatRelativeTime(st.cloud_sync_last.at)}`};
 		return {dot: "dot-err", label: "שגיאת סנכרון"};

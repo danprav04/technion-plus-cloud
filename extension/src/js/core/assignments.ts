@@ -1,5 +1,20 @@
-import {buildUserAgendaAssignments, buildWebworkAssignments, parseCsIcal, parseMoodleIcal} from "../hw_parsers.js";
-import {buildCourseNameLookup, isNumericCourseName, lookupCourseName} from "../course_names.js";
+import {
+	buildUserAgendaAssignments,
+	buildWebworkAssignments,
+	extractMoodleCategoryLookups,
+	parseCsIcal,
+	parseMoodleIcal,
+} from "../hw_parsers.js";
+import {
+	buildCourseNameLookup,
+	extractCourseDigits,
+	formatResolvedCourseName,
+	isNumericCourseName,
+	lookupCourseName,
+	parseUnresolvedCourseLabel,
+	resolveMissingCourseNamesViaSap,
+	type CourseNameLookupInput,
+} from "../course_names.js";
 import {decodeLegacyId, getStorage, setStorage} from "./storage.js";
 import {MOODLE_BASE_URL} from "./links.js";
 
@@ -31,7 +46,10 @@ function cloudToHW(item: CloudAssignment): HWAssignment {
 
 function enrichCourseNames(items: HWAssignment[], lookup: Map<string, string>): HWAssignment[] {
 	return items.map((item) => {
-		if (!item.course && item.courseNum) {
+		if (isNumericCourseName(item.course)) {
+			const resolved = formatResolvedCourseName(item.course, item.courseNum, lookup);
+			if (resolved) return {...item, course: resolved};
+		} else if (!item.course && item.courseNum) {
 			const name = lookupCourseName(item.courseNum, lookup);
 			if (name) return {...item, course: name};
 		}
@@ -73,6 +91,7 @@ export async function loadAllAssignments(options: {includeExternalFeeds?: boolea
 		"grades",
 		"enable_login",
 		"quick_login",
+		"cloud_sync_enabled",
 		"cloud_assignments_cache",
 	]);
 
@@ -80,11 +99,22 @@ export async function loadAllAssignments(options: {includeExternalFeeds?: boolea
 	for (const [k, v] of Object.entries(st.sap_course_names_cache ?? {})) {
 		if (v?.name && !isNumericCourseName(v.name)) sapNames[k] = v.name;
 	}
-	const courseLookup = buildCourseNameLookup(st.moodle_cal_courses, sapNames, st.grades);
+	let courseLookup = buildCourseNameLookup(st.moodle_cal_courses, sapNames, st.grades);
 	const sources: SourceFetchResult[] = [];
+	const missingLookupMap = new Map<string, CourseNameLookupInput>();
+	const queueMissingNum = (num: string | null | undefined, peryr?: string | null, perid?: string | null) => {
+		const digits = extractCourseDigits(num);
+		if (!digits) return;
+		if (lookupCourseName(digits, courseLookup)) return;
+		if (!missingLookupMap.has(digits)) {
+			missingLookupMap.set(digits, {num: digits, peryr: peryr ?? null, perid: perid ?? null});
+		}
+	};
 
 	// Personal / user-added tasks (always instant from local storage)
-	const uaItems = buildUserAgendaAssignments(st.user_agenda ?? {}, st.pinned_assignments ?? []).map(cloudToHW);
+	const uaItems = buildUserAgendaAssignments(st.user_agenda ?? {}, st.pinned_assignments ?? [], courseLookup).map(
+		cloudToHW
+	);
 	sources.push({sys: "ua", ok: true, error: null, items: uaItems});
 
 	// WeBWorK cached events (always instant from local storage)
@@ -115,6 +145,9 @@ export async function loadAllAssignments(options: {includeExternalFeeds?: boolea
 						if (!raw.includes("BEGIN:VCALENDAR")) {
 							return {sys: "moodle", ok: false, error: "auth", items: []};
 						}
+						for (const item of extractMoodleCategoryLookups(raw)) {
+							queueMissingNum(item.num, item.peryr, item.perid);
+						}
 						const parsed = parseMoodleIcal(raw, {
 							courses: courseLookup,
 							finishedIds: st.moodle_cal_finished ?? [],
@@ -126,7 +159,7 @@ export async function loadAllAssignments(options: {includeExternalFeeds?: boolea
 							sys: "moodle",
 							ok: true,
 							error: null,
-							items: enrichCourseNames(parsed.map(cloudToHW), courseLookup),
+							items: parsed.map(cloudToHW),
 						};
 					} catch {
 						return {sys: "moodle", ok: false, error: "network", items: []};
@@ -158,11 +191,16 @@ export async function loadAllAssignments(options: {includeExternalFeeds?: boolea
 							courses: courseLookup,
 						});
 						if (!parsed.ok) return {sys: "cs", ok: false, error: parsed.error, items: []};
+						for (const item of parsed.assignments) {
+							if (isNumericCourseName(item.course)) {
+								queueMissingNum(item.courseNum ?? parseUnresolvedCourseLabel(item.course).num);
+							}
+						}
 						return {
 							sys: "cs",
 							ok: true,
 							error: null,
-							items: enrichCourseNames(parsed.assignments.map(cloudToHW), courseLookup),
+							items: parsed.assignments.map(cloudToHW),
 						};
 					} catch {
 						return {sys: "cs", ok: false, error: "network", items: []};
@@ -181,29 +219,50 @@ export async function loadAllAssignments(options: {includeExternalFeeds?: boolea
 		if (tasks.length > 0) {
 			sources.push(...(await Promise.all(tasks)));
 		}
+
+		for (const src of sources) {
+			for (const item of src.items) {
+				if (isNumericCourseName(item.course)) {
+					queueMissingNum(item.courseNum ?? parseUnresolvedCourseLabel(item.course).num);
+				}
+			}
+		}
+
+		if (missingLookupMap.size > 0) {
+			const sapResolved = await resolveMissingCourseNamesViaSap(Array.from(missingLookupMap.values()));
+			if (Object.keys(sapResolved).length > 0) {
+				courseLookup = buildCourseNameLookup(st.moodle_cal_courses, sapNames, sapResolved, st.grades);
+			}
+		}
 	}
 
-	// Merge cached cloud assignments so the popup & Hub always show data synced from TechniOne Cloud
-	// (including overdue/pinned items or feeds fetched autonomously by the Worker).
+	for (let i = 0; i < sources.length; i++) {
+		sources[i] = {...sources[i], items: enrichCourseNames(sources[i].items, courseLookup)};
+	}
+
+	// Merge cached cloud assignments only while TechniOne Cloud sync is enabled so disabling cloud
+	// cleanly returns to pure local state without stale cached cloud items.
 	// Overlay local done/pinned flags so offline or pending toggles never flicker back.
 	const moodleDoneSet = new Set<number>(st.moodle_cal_finished ?? []);
 	const csDoneSet = new Set<number>(st.cs_cal_finished ?? []);
 	const pinnedSet = new Set<number>(st.pinned_assignments ?? []);
 	const byUid = new Map<string, HWAssignment>();
-	for (const cached of st.cloud_assignments_cache ?? []) {
-		if (!cached?.uid) continue;
-		const mapped = cloudToHW(cached);
-		const localDone =
-			mapped.sys === "moodle"
-				? moodleDoneSet.has(mapped.eventID)
-				: mapped.sys === "cs"
-					? csDoneSet.has(mapped.eventID)
-					: false;
-		byUid.set(cached.uid, {
-			...mapped,
-			done: mapped.done || localDone,
-			pinned: mapped.pinned || pinnedSet.has(mapped.eventID),
-		});
+	if (st.cloud_sync_enabled) {
+		for (const cached of st.cloud_assignments_cache ?? []) {
+			if (!cached?.uid) continue;
+			const mapped = cloudToHW(cached);
+			const localDone =
+				mapped.sys === "moodle"
+					? moodleDoneSet.has(mapped.eventID)
+					: mapped.sys === "cs"
+						? csDoneSet.has(mapped.eventID)
+						: false;
+			byUid.set(cached.uid, {
+				...mapped,
+				done: mapped.done || localDone,
+				pinned: mapped.pinned || pinnedSet.has(mapped.eventID),
+			});
+		}
 	}
 	for (const src of sources) {
 		for (const item of src.items) {

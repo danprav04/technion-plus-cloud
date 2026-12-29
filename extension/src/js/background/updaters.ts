@@ -296,15 +296,11 @@ async function ensureMoodleCalProp(currentProp: string): Promise<string> {
 }
 
 async function checkMoodleCalendar(
-	calSeen: number,
+	_calSeen: number,
 	calendarProp: string,
 	maxEventId: number,
 	filterToggles: MoodleFilterToggles
 ): Promise<void> {
-	if (calSeen & 1) {
-		await setBadgeState(false);
-		return;
-	}
 	if (!calendarProp || calendarProp === "0") return;
 
 	try {
@@ -322,7 +318,11 @@ async function checkMoodleCalendar(
 		});
 		const highest = parsed.reduce((max, item) => Math.max(max, item.eventId), maxEventId);
 		if (highest > maxEventId) {
-			await alertNewHW(0);
+			await setStorage({moodle_cal_max: highest}, "checkMoodleCalendar");
+			// First scan establishes baseline silently; subsequent increases notify the user.
+			if (maxEventId > 0) {
+				await alertNewHW(0);
+			}
 		}
 	} catch (err) {
 		console.error("TechniOne: Moodle calendar check failed", err);

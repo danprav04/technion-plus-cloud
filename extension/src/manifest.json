@@ -10,7 +10,7 @@
 		"48": "icons/technione/icon-48.png",
 		"128": "icons/technione/icon-128.png"
 	},
-	"version": "5.0.3",
+	"version": "5.0.4",
 	"manifest_version": 3,
 	"minimum_chrome_version": "121",
 	"background": {
@@ -33,10 +33,9 @@
 	},
 	"permissions": ["storage", "offscreen", "tabs", "notifications", "downloads", "alarms"],
 	"host_permissions": [
-		"*://*.technion.ac.il/*",
-		"*://panoptotech.cloud.panopto.eu/*",
+		"https://*.technion.ac.il/*",
+		"https://panoptotech.cloud.panopto.eu/*",
 		"https://login.microsoftonline.com/*",
-		"https://passwordreset.microsoftonline.com/*",
 		"https://curlbus.app/*"
 	],
 	"content_scripts": [

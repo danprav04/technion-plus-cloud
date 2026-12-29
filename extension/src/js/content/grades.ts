@@ -19,6 +19,12 @@
 		script.charset = "utf-8";
 		script.src = chrome.runtime.getURL("lib/cheesefork/share-histograms.js");
 		script.onload = () => cfBtn.remove();
+		script.onerror = () => {
+			setStatus(
+				isEn ? "Failed loading CheeseFork histogram helper" : "טעינת רכיב שיתוף ההיסטוגרמות נכשלה",
+				"err"
+			);
+		};
 		(document.head || document.documentElement).append(script);
 	});
 

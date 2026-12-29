@@ -346,7 +346,11 @@
 		overlay.id = "tplus_overlay";
 		const blocked = document.createElement("div");
 		blocked.id = "m_cant_download";
-		blocked.innerHTML = "<a><i>הורדת ההקלטה נחסמה על ידי צוות הקורס</i></a>";
+		const blockedLink = document.createElement("a");
+		const blockedText = document.createElement("i");
+		blockedText.textContent = "הורדת ההקלטה נחסמה על ידי צוות הקורס";
+		blockedLink.append(blockedText);
+		blocked.append(blockedLink);
 
 		const mkItem = (id: string, text: string, cls = "") => {
 			const a = document.createElement("a");

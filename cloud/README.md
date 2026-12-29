@@ -1,13 +1,28 @@
 # TechniOne Cloud
 
-הצד השרתי ואפליקציית ה־PWA של מערכת הסנכרון האישית עבור התוסף **TechniOne** (לשעבר Technion++), בנוי לפריסה חינמית לחלוטין על גבי חשבון **Cloudflare Free** (**Workers + D1 + Workers Static Assets + Cron Triggers**), עם תמיכה בהתראות **Web Push (VAPID)** וסנכרון אוטונומי של מודל מהענן.
+הצד השרתי ואפליקציית ה־PWA של מערכת הסנכרון האישית (והאופציונלית) עבור התוסף **TechniOne** (לשעבר Technion++), בנוי לפריסה חינמית לחלוטין על גבי חשבון **Cloudflare Free** (**Workers + D1 + Workers Static Assets + Cron Triggers**), עם תמיכה בהתראות **Web Push (VAPID)** וסנכרון אוטונומי של מודל מהענן.
+
+> **אופציונלי לחלוטין:** התוסף עובד באופן מלא מקומית בדפדפן גם ללא פריסת ענן.
+> למדריך המלא (כולל פתרון תקלות, פריסה דרך Fork + כפתור Deploy to Cloudflare, והתקנה בנייד): [`docs/CLOUDFLARE_DEPLOY.md`](../docs/CLOUDFLARE_DEPLOY.md)
 
 ## דרישות מוקדמות
 
 - Node.js 22+
 - חשבון **Cloudflare חינמי** (ללא צורך בדומיין משלכם — Cloudflare נותן כתובת `https://technion-plus-cloud.<your-subdomain>.workers.dev` בחינם; ניתן גם לחבר דומיין אישי אם יש)
 
-## פריסה לחשבון Cloudflare החינמי שלכם
+## פריסה מהירה בפקודה אחת (מומלץ)
+
+```bash
+cd cloud
+npm install
+npm run setup
+```
+
+הסקריפט מבצע אוטומטית: העתקת `wrangler.example.jsonc` ← `wrangler.jsonc`, התחברות ל־Cloudflare, יצירת/איתור מסד הנתונים `D1`, הרצת כל 6 המיגרציות (`0001`–`0006`), יצירת והעלאת כל 4 הסודות המוצפנים (`SYNC_TOKEN`, `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `FEED_ENCRYPTION_KEY`), פריסת ה־Worker וה־PWA, והדפסת הכתובת וה־`SYNC_TOKEN` להדבקה בהגדרות התוסף.
+
+*(הרצה חוזרת של `npm run setup` בטוחה ושומרת על סודות קיימים — לאיפוס מכוון הריצו `npm run setup -- --rotate-secrets`.)*
+
+## פריסה ידנית לחשבון Cloudflare החינמי שלכם
 
 1. התקינו תלויות והעתיקו את קובץ התצורה לדוגמה:
    ```bash
@@ -29,7 +44,7 @@
    העתיקו את ה־`database_id` שהודפס והדביקו אותו במקום `REPLACE_WITH_D1_ID` בתוך `cloud/wrangler.jsonc`.
    *(מומלץ גם לעדכן את `VAPID_SUBJECT` לכתובת המייל שלכם, למשל `mailto:you@example.com`.)*
 
-4. הריצו את המיגרציות על מסד הנתונים המרוחק (`0001_init.sql`, `0002_push.sql`, `0003_cloud_feeds.sql`):
+4. הריצו את כל 6 המיגרציות על מסד הנתונים המרוחק (`0001_init.sql` עד `0006_schedule.sql`):
    ```bash
    npm run db:migrate:remote
    ```

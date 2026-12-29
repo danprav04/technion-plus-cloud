@@ -11,6 +11,7 @@ import {Switch} from "../components/Switch";
 
 const POPUP_KEYS: (keyof StorageData)[] = [
 	"enable_login",
+	"external_enable",
 	"quick_login",
 	"alerts_sound",
 	"custom_name",
@@ -75,7 +76,7 @@ export function PopupApp() {
 	}, [st.cloud_sync_url]);
 
 	const cloudStatus = useMemo(() => {
-		if (!st.cloud_sync_enabled) return {dot: "dot-warn", label: "כבוי"};
+		if (!st.cloud_sync_enabled) return {dot: "", label: "מקומי"};
 		const last = st.cloud_sync_last;
 		if (!last) return {dot: "dot-warn", label: "ממתין"};
 		if (last.ok) return {dot: "dot-ok", label: formatRelativeTime(last.at)};
@@ -125,7 +126,7 @@ export function PopupApp() {
 			<header class="popup-header">
 				<BrandMark size={24} />
 				<div class="popup-header-actions">
-					{cloudWebUrl ? (
+					{cloudWebUrl && st.cloud_sync_enabled ? (
 						<a
 							class="cloud-pill"
 							href={cloudWebUrl}
@@ -142,10 +143,10 @@ export function PopupApp() {
 							type="button"
 							class="cloud-pill"
 							onClick={() => void openHub("/settings/cloud")}
-							title="חבר את TechniOne Cloud"
+							title="הגדרת סנכרון ענן אופציונלי (Cloudflare)"
 						>
 							<Icon name="cloud" size={12} />
-							<span>חבר ענן</span>
+							<span>ענן (אופציונלי)</span>
 						</button>
 					)}
 					{st.cloud_sync_enabled && cloudWebUrl && (
@@ -183,7 +184,7 @@ export function PopupApp() {
 					</div>
 				)}
 
-				{ready && !st.enable_login && !st.cloud_sync_enabled && (
+				{ready && !st.enable_login && !st.external_enable && (
 					<div class="banner banner-warn">
 						<span>טרם הוגדרו פרטי התחברות</span>
 						<button type="button" class="btn btn-xs" onClick={() => void openHub("/settings/account")}>

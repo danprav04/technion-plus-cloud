@@ -21,9 +21,20 @@ const CLOUD_SYNC_WATCHED_KEYS = new Set([
 	"moodle_cal_max",
 ]);
 
+async function syncCloudAlarm(enabled: boolean): Promise<void> {
+	if (enabled) {
+		await chrome.alarms.create("TE_cloud_sync", {delayInMinutes: 2, periodInMinutes: 30});
+	} else {
+		await chrome.alarms.clear("TE_cloud_sync");
+	}
+}
+
 async function initializeExtension(): Promise<void> {
 	await chrome.alarms.create("TE_update_info", {delayInMinutes: 1, periodInMinutes: 60});
-	await chrome.alarms.create("TE_cloud_sync", {delayInMinutes: 2, periodInMinutes: 30});
+	const {cloud_sync_enabled = false} = (await chrome.storage.local.get({cloud_sync_enabled: false})) as {
+		cloud_sync_enabled?: boolean;
+	};
+	await syncCloudAlarm(Boolean(cloud_sync_enabled));
 	await setStorage({bus_alerts: [], dl_queue: [], dl_current: 0}, "init");
 }
 
@@ -170,9 +181,17 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
 
 chrome.storage.onChanged.addListener((changes, areaName) => {
 	if (areaName !== "local") return;
+	if (Object.hasOwn(changes, "cloud_sync_enabled")) {
+		const enabled = Boolean(changes.cloud_sync_enabled.newValue);
+		void syncCloudAlarm(enabled);
+		if (enabled) TE_scheduleCloudSync();
+		return;
+	}
 	for (const key of Object.keys(changes)) {
 		if (CLOUD_SYNC_WATCHED_KEYS.has(key)) {
-			TE_scheduleCloudSync();
+			void chrome.storage.local.get({cloud_sync_enabled: false}).then((res) => {
+				if (res.cloud_sync_enabled) TE_scheduleCloudSync();
+			});
 			return;
 		}
 	}
@@ -187,7 +206,12 @@ chrome.alarms.onAlarm.addListener((alarm) => {
 		case "TE_update_info":
 			void (async () => {
 				await runScheduledUpdate();
-				await TE_cloudSync("update_info");
+				const {cloud_sync_enabled = false} = (await chrome.storage.local.get({cloud_sync_enabled: false})) as {
+					cloud_sync_enabled?: boolean;
+				};
+				if (cloud_sync_enabled) {
+					await TE_cloudSync("update_info");
+				}
 			})();
 			break;
 		case "TE_cloud_sync":

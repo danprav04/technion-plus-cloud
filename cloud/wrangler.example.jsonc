@@ -32,6 +32,9 @@
     "run_worker_first": ["/api/*"]
   },
   "observability": {
-    "enabled": true
+    "enabled": true,
+    "traces": {
+      "enabled": true
+    }
   }
 }

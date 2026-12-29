@@ -298,7 +298,7 @@ async function gatherCloudPayload(): Promise<{
 		webwork_cal_courses: {},
 		user_agenda: {},
 		pinned_assignments: [],
-		cloud_autonomous_moodle: true,
+		cloud_autonomous_moodle: false,
 		sap_course_names_cache: {},
 	})) as Pick<
 		StorageData,

@@ -1,5 +1,5 @@
 import {useEffect, useMemo, useRef, useState} from "preact/hooks";
-import {renderSVG} from "uqr";
+import {encode} from "uqr";
 import type {ScheduledUpdateResult} from "../../../js/background/updaters.js";
 import {buildMailComposeUrl, normalizeCloudSyncUrl} from "../../../js/core/links.js";
 import {sendBgMessage} from "../../../js/core/messages.js";
@@ -575,11 +575,32 @@ function CloudTab({notify}: {notify: (text: string, kind?: ToastMessage["kind"])
 	}, [ready, hydrated, st.cloud_sync_url, st.cloud_sync_token]);
 
 	const normalized = normalizeCloudSyncUrl(url);
-	const qrSvg = useMemo(() => {
-		if (!showQr || !normalized.ok || !token.trim()) return "";
+	const qrSvgData = useMemo(() => {
+		if (!showQr || !normalized.ok || !token.trim()) return null;
 		const pairUrl = `${normalized.url}/#pair=${encodeURIComponent(token.trim())}`;
-		return renderSVG(pairUrl, {ecc: "M", border: 1});
+		const qr = encode(pairUrl, {ecc: "M", border: 1});
+		let pathData = "";
+		for (let y = 0; y < qr.size; y++) {
+			for (let x = 0; x < qr.size; x++) {
+				if (qr.data[y][x]) pathData += `M${x},${y}h1v1h-1z`;
+			}
+		}
+		return {size: qr.size, pathData};
 	}, [showQr, normalized, token]);
+
+	const copyCommand = async (cmd: string, label: string) => {
+		try {
+			await navigator.clipboard.writeText(cmd);
+			notify(`הועתקה פקודת ההתקנה ל־${label}`, "ok");
+		} catch {
+			notify("לא ניתן להעתיק אוטומטית — סמן והעתק ידנית", "err");
+		}
+	};
+
+	const unixSetupCmd =
+		"git clone https://github.com/danprav04/technion-plus-cloud.git && cd technion-plus-cloud/cloud && npm install && npm run setup";
+	const psSetupCmd =
+		"git clone https://github.com/danprav04/technion-plus-cloud.git; cd technion-plus-cloud\\cloud; npm install; npm run setup";
 
 	const saveConfig = async () => {
 		const cleanUrl = url.trim().replace(/\/+$/, "");
@@ -657,11 +678,89 @@ function CloudTab({notify}: {notify: (text: string, kind?: ToastMessage["kind"])
 	return (
 		<div class="settings-stack">
 			<div class="card settings-stack">
+				<div class="setting-copy">
+					<span class="setting-title">אופציונלי לגמרי — הקמת שרת ענן אישי וחינמי ב־Cloudflare</span>
+					<span class="setting-desc">
+						TechniOne עובד באופן מלא מקומית בדפדפן גם בלי ענן. אם תרצה גישה מהנייד (PWA), סנכרון דו־כיווני
+						והתראות דדליין, תוכל להקים שרת פרטי משלך ב־Cloudflare Free ($0/חודש, ללא כרטיס אשראי) בפקודה אחת
+						(דורש Node.js 22+ וחשבון Cloudflare חינמי).
+					</span>
+				</div>
+
+				<div class="field">
+					<div class="toolbar-row">
+						<span class="field-label">Windows (PowerShell)</span>
+						<button
+							type="button"
+							class="btn btn-xs"
+							onClick={() => void copyCommand(psSetupCmd, "Windows PowerShell")}
+						>
+							העתק פקודה
+						</button>
+					</div>
+					<input
+						type="text"
+						class="input ltr mono"
+						readOnly
+						value={psSetupCmd}
+						onFocus={(e) => (e.currentTarget as HTMLInputElement).select()}
+					/>
+				</div>
+
+				<div class="field">
+					<div class="toolbar-row">
+						<span class="field-label">macOS / Linux</span>
+						<button
+							type="button"
+							class="btn btn-xs"
+							onClick={() => void copyCommand(unixSetupCmd, "macOS / Linux")}
+						>
+							העתק פקודה
+						</button>
+					</div>
+					<input
+						type="text"
+						class="input ltr mono"
+						readOnly
+						value={unixSetupCmd}
+						onFocus={(e) => (e.currentTarget as HTMLInputElement).select()}
+					/>
+				</div>
+
+				<span class="field-hint">
+					הסקריפט יוצר מסד D1, מריץ את כל המיגרציות, מייצר סודות מוצפנים, פורס את השרת ומדפיס כאן בסיום את
+					כתובת ה־Worker ואת ה־SYNC_TOKEN להדבקה למטה.
+				</span>
+
+				<div style={{display: "flex", gap: "8px", flexWrap: "wrap"}}>
+					<a
+						class="btn btn-sm btn-primary"
+						href="https://github.com/danprav04/technion-plus-cloud/blob/main/docs/CLOUDFLARE_DEPLOY.md"
+						target="_blank"
+						rel="noopener noreferrer"
+					>
+						<Icon name="external" size={13} />
+						<span>מדריך פריסה מלא ב־GitHub</span>
+					</a>
+					<a
+						class="btn btn-sm"
+						href="https://dash.cloudflare.com/sign-up"
+						target="_blank"
+						rel="noopener noreferrer"
+					>
+						<Icon name="external" size={13} />
+						<span>פתיחת חשבון Cloudflare חינמי</span>
+					</a>
+				</div>
+			</div>
+
+			<div class="card settings-stack">
 				<div class="setting-row">
 					<div class="setting-copy">
 						<span class="setting-title">הפעל סנכרון עם TechniOne Cloud</span>
 						<span class="setting-desc">
-							מסנכרן מטלות, ציונים ושמות קורסים בלבד. סיסמאות ומספרי זהות אינם נשלחים לעולם.
+							מסנכרן מטלות, ציונים ושמות קורסים בלבד אל ה־Worker האישי שלך ב־HTTPS. סיסמאות ומספרי זהות
+							אינם נשלחים לעולם.
 						</span>
 					</div>
 					<Switch
@@ -672,9 +771,10 @@ function CloudTab({notify}: {notify: (text: string, kind?: ToastMessage["kind"])
 
 				<div class="setting-row">
 					<div class="setting-copy">
-						<span class="setting-title">סנכרון אוטונומי של מודל מהענן</span>
+						<span class="setting-title">סנכרון אוטונומי של מודל מהענן (אופציונלי)</span>
 						<span class="setting-desc">
-							שומר בענן בצורה מוצפנת את קישור לוח השנה לקריאה בלבד של מודל לעדכונים גם כשהמחשב כבוי.
+							כאשר מופעל במפורש, שומר ב־D1 שלך בצורה מוצפנת (AES-256-GCM) את קישור לוח השנה לקריאה בלבד של
+							מודל לעדכונים כל 30 דקות גם כשהמחשב כבוי.
 						</span>
 					</div>
 					<Switch
@@ -744,9 +844,21 @@ function CloudTab({notify}: {notify: (text: string, kind?: ToastMessage["kind"])
 					)}
 				</div>
 
-				{showQr && qrSvg && (
+				{showQr && qrSvgData && (
 					<div class="qr-panel">
-						<div class="qr-box" dangerouslySetInnerHTML={{__html: qrSvg}} />
+						<div class="qr-box">
+							<svg
+								xmlns="http://www.w3.org/2000/svg"
+								viewBox={`0 0 ${qrSvgData.size} ${qrSvgData.size}`}
+								width="168"
+								height="168"
+								role="img"
+								aria-label="קוד QR לצימוד הנייד ל־TechniOne Cloud"
+							>
+								<rect width={qrSvgData.size} height={qrSvgData.size} fill="#ffffff" />
+								<path d={qrSvgData.pathData} fill="#000000" />
+							</svg>
+						</div>
 						<div class="settings-stack" style={{gap: "6px", maxWidth: "360px"}}>
 							<strong class="ltr">{normalized.ok ? new URL(normalized.url).hostname : ""}</strong>
 							<span class="setting-desc">
@@ -899,7 +1011,12 @@ function BackupTab({notify}: {notify: (text: string, kind?: ToastMessage["kind"]
 			const bytes = await chrome.storage.local.getBytesInUse(null);
 			setStorageKb(`${(bytes / 1000).toFixed(2)} KB`);
 			void sendBgMessage({mess_t: "TE_update_info_now", forceWebwork: true});
-			void sendBgMessage({mess_t: "TE_cloud_pull_now"});
+			const {cloud_sync_enabled = false} = (await chrome.storage.local.get({cloud_sync_enabled: false})) as {
+				cloud_sync_enabled?: boolean;
+			};
+			if (cloud_sync_enabled) {
+				void sendBgMessage({mess_t: "TE_cloud_pull_now"});
+			}
 		} catch (err) {
 			console.error("TechniOne: backup import failed", err);
 			notify("קובץ הגיבוי אינו תקין", "err");
@@ -967,8 +1084,9 @@ function AboutTab() {
 			</div>
 
 			<p class="setting-desc" style={{fontSize: "13px", maxWidth: "680px"}}>
-				<strong>TechniOne</strong> מאגד את כלי הלימוד, המטלות, מחשבון הממוצע והסנכרון לענן במקום אחד נקי ומהיר.
-				פרטי ההתחברות שלך נשמרים מקומית בדפדפן בלבד ואינם נשלחים לשרת כלשהו.
+				<strong>TechniOne</strong> מאגד את כלי הלימוד, המטלות ומחשבון הממוצע במקום אחד נקי ומהיר ועובד באופן מלא
+				מקומית בדפדפן. סיסמאות ומספר הזהות נשמרים בדפדפן בלבד (ונשלחים ישירות לאתרי הטכניון/Microsoft בהתחברות
+				אוטומטית). סנכרון הענן הוא אופציונלי ומתבצע אך ורק אל שרת Cloudflare אישי שאתה פורס בעצמך.
 			</p>
 
 			<div class="setting-row">
@@ -997,6 +1115,24 @@ function AboutTab() {
 				>
 					<Icon name="code" size={14} />
 					<span>מאגר הקוד</span>
+				</a>
+				<a
+					class="btn btn-sm"
+					href="https://github.com/danprav04/technion-plus-cloud/blob/main/docs/CLOUDFLARE_DEPLOY.md"
+					target="_blank"
+					rel="noopener noreferrer"
+				>
+					<Icon name="cloud" size={14} />
+					<span>מדריך פריסה ל־Cloudflare</span>
+				</a>
+				<a
+					class="btn btn-sm"
+					href="https://github.com/danprav04/technion-plus-cloud/blob/main/docs/PRIVACY.md"
+					target="_blank"
+					rel="noopener noreferrer"
+				>
+					<Icon name="shield" size={14} />
+					<span>מדיניות פרטיות</span>
 				</a>
 				<a class="btn btn-sm" href={mailUrl} target="_blank" rel="noopener noreferrer">
 					<Icon name="mail" size={14} />
