@@ -1121,7 +1121,7 @@ export function renderStatusView(container, state) {
 					</div>
 					<div class="kv-row">
 						<span class="kv-key">סנכרון ענן אוטונומי (מודל)</span>
-						<span class="kv-val tnum">${renderCloudSyncValue(data?.cloudSync)}</span>
+						<span class="kv-val tnum">${renderCloudSyncValue(data?.cloudSync, data?.lastSync)}</span>
 					</div>
 				</div>
 				<div class="sync-card-footer">
@@ -1269,17 +1269,30 @@ function renderExamSyncValue(examSync) {
 	return `<span class="source-status-pill"><span class="status-dot ${dotClass}"></span>${escapeHtml(examSync.lastOk === false ? "שגיאה" : "פעיל")}</span> • ${escapeHtml(metaParts.join(" • "))}${errHtml}`;
 }
 
-function renderCloudSyncValue(cloudSync) {
+function renderCloudSyncValue(cloudSync, lastSync) {
 	if (!cloudSync?.moodleConfigured) {
 		return `<span style="color: var(--text-tertiary);">לא מוגדר — הפעל בהגדרות התוסף</span>`;
 	}
+	const extMoodleFresh =
+		Boolean(lastSync?.sources?.moodle?.ok) &&
+		typeof lastSync?.at === "number" &&
+		lastSync.at > (cloudSync.lastRunAt ?? 0);
+
+	if (cloudSync.lastOk === false && extMoodleFresh) {
+		return `<span class="source-status-pill"><span class="status-dot ok"></span>פעיל</span> • עודכן מהתוסף (${escapeHtml(formatRelativeTime(lastSync.at))})`;
+	}
+
 	const dotClass = cloudSync.lastOk === false ? "warn" : "ok";
 	const timeText = cloudSync.lastRunAt
 		? ` • ${escapeHtml(formatRelativeTime(cloudSync.lastRunAt))}`
 		: " • ממתין לריצה הבאה";
+	const friendlyErr =
+		cloudSync.lastError === "Moodle fetch timeout"
+			? "שרת מודל לא הגיב לענן בזמן — הנתונים ממשיכים להתעדכן מהתוסף"
+			: cloudSync.lastError;
 	const errHtml =
-		cloudSync.lastOk === false && cloudSync.lastError
-			? `<div class="source-err" style="margin-top: 2px;">שגיאה: ${escapeHtml(cloudSync.lastError)}</div>`
+		cloudSync.lastOk === false && friendlyErr
+			? `<div class="source-err" style="margin-top: 2px;">${escapeHtml(friendlyErr)}</div>`
 			: "";
 	return `<span class="source-status-pill"><span class="status-dot ${dotClass}"></span>פעיל</span>${timeText}${errHtml}`;
 }

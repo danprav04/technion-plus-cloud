@@ -20,7 +20,8 @@ import type {
 	PendingActionType,
 } from "./types";
 
-const FETCH_TIMEOUT_MS = 15_000;
+const FETCH_TIMEOUT_MS = 20_000;
+const FETCH_RETRY_TIMEOUT_MS = 12_000;
 const MOODLE_BASE_URL = "https://moodle26.technion.ac.il/calendar/export_execute.php";
 
 export const CAL_PROP_RE = /^userid=\d+&authtoken=[a-zA-Z0-9_-]{8,128}$/;
@@ -330,28 +331,41 @@ export async function syncMoodleFromCloud(
 	}
 
 	const feedUrl = `${MOODLE_BASE_URL}?preset_what=all&preset_time=recentupcoming&${decrypted.calProp}`;
-	const controller = new AbortController();
-	const timeoutId = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
+	const timeouts = [FETCH_TIMEOUT_MS, FETCH_RETRY_TIMEOUT_MS];
+	let rawIcal = "";
+	let lastFetchErr: string | null = null;
 
-	let rawIcal: string;
-	try {
-		const res = await fetch(feedUrl, {
-			method: "GET",
-			headers: {"User-Agent": "TechnionPlusCloud/1.0"},
-			signal: controller.signal,
-		});
-		if (!res.ok) {
-			const msg = `Moodle HTTP ${res.status}`;
-			await recordFeedRunError(env.DB, now, msg);
-			return {ok: false, error: msg};
+	for (let attempt = 0; attempt < timeouts.length; attempt++) {
+		const controller = new AbortController();
+		const timeoutId = setTimeout(() => controller.abort(), timeouts[attempt]);
+		try {
+			const res = await fetch(feedUrl, {
+				method: "GET",
+				headers: {
+					"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+					"Accept": "text/calendar, text/plain, */*",
+				},
+				signal: controller.signal,
+			});
+			if (!res.ok) {
+				const msg = `Moodle HTTP ${res.status}`;
+				await recordFeedRunError(env.DB, now, msg);
+				return {ok: false, error: msg};
+			}
+			rawIcal = await res.text();
+			lastFetchErr = null;
+			break;
+		} catch (err) {
+			lastFetchErr =
+				err instanceof Error && err.name === "AbortError" ? "Moodle fetch timeout" : "Moodle network error";
+		} finally {
+			clearTimeout(timeoutId);
 		}
-		rawIcal = await res.text();
-	} catch (err) {
-		const msg = err instanceof Error && err.name === "AbortError" ? "Moodle fetch timeout" : "Moodle network error";
-		await recordFeedRunError(env.DB, now, msg);
-		return {ok: false, error: msg};
-	} finally {
-		clearTimeout(timeoutId);
+	}
+
+	if (lastFetchErr !== null) {
+		await recordFeedRunError(env.DB, now, lastFetchErr);
+		return {ok: false, error: lastFetchErr};
 	}
 
 	if (rawIcal.trim() === "Invalid authentication") {
