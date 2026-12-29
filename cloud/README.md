@@ -1,6 +1,6 @@
-# Technion++ Cloud
+# TechniOne Cloud
 
-הצד השרתי ואפליקציית ה־PWA של מערכת הסנכרון האישית עבור התוסף **Technion++**, בנוי לפריסה חינמית לחלוטין על גבי חשבון **Cloudflare Free** (**Workers + D1 + Workers Static Assets + Cron Triggers**), עם תמיכה בהתראות **Web Push (VAPID)** וסנכרון אוטונומי של מודל מהענן.
+הצד השרתי ואפליקציית ה־PWA של מערכת הסנכרון האישית עבור התוסף **TechniOne** (לשעבר Technion++), בנוי לפריסה חינמית לחלוטין על גבי חשבון **Cloudflare Free** (**Workers + D1 + Workers Static Assets + Cron Triggers**), עם תמיכה בהתראות **Web Push (VAPID)** וסנכרון אוטונומי של מודל מהענן.
 
 ## דרישות מוקדמות
 

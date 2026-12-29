@@ -1,12 +1,12 @@
-# Technion++ Cloud
+# TechniOne & TechniOne Cloud
 
-Automatic cloud sync and a modern RTL Hebrew Progressive Web App (PWA) for the [Technion++](https://github.com/TheBooker66/Technion-Plus-Plus) browser extension, designed to be self-hosted for **$0/month** on your own **Cloudflare Free** account (**Workers + D1 + Cron Triggers**).
+Automatic cloud sync and a modern RTL Hebrew Progressive Web App (PWA) for the **TechniOne** browser extension (a clean Preact + TypeScript rewrite based on [Technion++](https://github.com/TheBooker66/Technion-Plus-Plus)), designed to be self-hosted for **$0/month** on your own **Cloudflare Free** account (**Workers + D1 + Cron Triggers**).
 
 ## Architecture
 
 | Directory | Description |
 | :--- | :--- |
-| [`extension/`](./extension) | Fork of Technion++ (MV3, TypeScript, Vite, based on upstream commit `7a64480`) with automatic background cloud sync, bidirectional done/pin sync, offline QR pairing, and JSON settings backup/restore. |
+| [`extension/`](./extension) | **TechniOne** MV3 Chromium extension (Preact, TypeScript, Vite 8) with a lean 360px dashboard popup, unified Hub tab (assignments, GPA calculator, PDF dark-to-light inverter, recordings, print, downloads, campus buses/food/links, settings), automatic background cloud sync, bidirectional done/pin sync, offline QR pairing, and legacy-compatible JSON backup/restore. |
 | [`cloud/`](./cloud) | Cloudflare Worker API + D1 database + RTL Hebrew PWA dashboard (assignments timeline, GPA calculator, offline cache, persistent sessions, QR login scanner, autonomous Moodle Cron sync, and VAPID Web Push notifications). |
 | [`SYNC_CONTRACT.md`](./SYNC_CONTRACT.md) | Shared JSON API contract between the extension and the Cloudflare Worker. |
 

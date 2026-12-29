@@ -1,0 +1,330 @@
+/* TechniOne 360px Dashboard Popup */
+
+html,
+body {
+	width: 360px;
+	min-height: 220px;
+	max-height: 600px;
+	overflow: hidden;
+	background: var(--canvas);
+}
+
+.popup-shell {
+	display: flex;
+	flex-direction: column;
+	width: 360px;
+	background: var(--canvas);
+	position: relative;
+}
+
+.popup-header {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+	padding: 10px 12px;
+	background: var(--surface-subtle);
+	border-bottom: 1px solid var(--border);
+}
+
+.popup-header-actions {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+}
+
+.cloud-pill {
+	display: inline-flex;
+	align-items: center;
+	gap: 5px;
+	height: 24px;
+	padding: 0 8px;
+	border-radius: var(--r-pill);
+	border: 1px solid var(--border);
+	background: var(--surface-card);
+	color: var(--text-secondary);
+	font-size: 11px;
+	font-weight: 500;
+	transition:
+		border-color var(--dur-fast) var(--ease),
+		background-color var(--dur-fast) var(--ease);
+}
+
+.cloud-pill:hover {
+	border-color: var(--border-strong);
+	background: var(--surface-raised);
+	color: var(--text-primary);
+}
+
+.popup-body {
+	display: flex;
+	flex-direction: column;
+	gap: 10px;
+	padding: 11px 12px 12px;
+}
+
+.popup-toggles {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 10px;
+	padding: 7px 10px;
+	border-radius: var(--r-md);
+	background: var(--surface-card);
+	border: 1px solid var(--border);
+}
+
+/* Quick Jump Strip */
+.quick-jump {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	overflow-x: auto;
+	padding-bottom: 2px;
+}
+
+.quick-jump::-webkit-scrollbar {
+	height: 3px;
+}
+
+.jump-pill {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	gap: 4px;
+	height: 28px;
+	padding: 0 10px;
+	border-radius: var(--r-pill);
+	border: 1px solid var(--border);
+	background: var(--surface-card);
+	color: var(--text-secondary);
+	font-size: 12px;
+	font-weight: 500;
+	white-space: nowrap;
+	flex-shrink: 0;
+	transition:
+		border-color var(--dur-fast) var(--ease),
+		color var(--dur-fast) var(--ease),
+		background-color var(--dur-fast) var(--ease);
+}
+
+.jump-pill:hover {
+	border-color: var(--accent-border);
+	background: var(--accent-soft);
+	color: var(--accent-text);
+	text-decoration: none;
+}
+
+/* Upcoming Section */
+.section-head {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+	margin-bottom: 6px;
+}
+
+.section-title {
+	font-size: 11.5px;
+	font-weight: 600;
+	color: var(--text-tertiary);
+	letter-spacing: 0.01em;
+}
+
+.section-link {
+	font-size: 11.5px;
+	font-weight: 500;
+	color: var(--accent-text);
+	background: none;
+	border: none;
+	padding: 0;
+	display: inline-flex;
+	align-items: center;
+	gap: 3px;
+}
+
+.section-link:hover {
+	text-decoration: underline;
+}
+
+.popup-tasks {
+	display: flex;
+	flex-direction: column;
+	background: var(--surface-card);
+	border: 1px solid var(--border);
+	border-radius: var(--r-md);
+	overflow: hidden;
+}
+
+.popup-task-row {
+	display: flex;
+	align-items: center;
+	gap: 9px;
+	padding: 8px 10px;
+	border-bottom: 1px solid var(--border);
+	transition: background-color var(--dur-fast) var(--ease);
+}
+
+.popup-task-row:last-child {
+	border-bottom: none;
+}
+
+.popup-task-row:hover {
+	background: var(--surface-raised);
+}
+
+.task-check {
+	width: 18px;
+	height: 18px;
+	border-radius: 50%;
+	border: 1.5px solid var(--border-strong);
+	background: transparent;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	padding: 0;
+	flex-shrink: 0;
+	color: transparent;
+	transition:
+		border-color var(--dur-fast) var(--ease),
+		background-color var(--dur-fast) var(--ease),
+		color var(--dur-fast) var(--ease);
+}
+
+.task-check:hover {
+	border-color: var(--success);
+	background: var(--success-soft);
+	color: var(--success);
+}
+
+.popup-task-main {
+	flex: 1;
+	min-width: 0;
+	display: flex;
+	flex-direction: column;
+	gap: 1px;
+	background: none;
+	border: none;
+	padding: 0;
+	text-align: right;
+}
+
+.popup-task-title {
+	font-size: 12.5px;
+	font-weight: 500;
+	color: var(--text-primary);
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.popup-task-meta {
+	display: flex;
+	align-items: center;
+	gap: 5px;
+	font-size: 11px;
+	color: var(--text-tertiary);
+	overflow: hidden;
+	white-space: nowrap;
+}
+
+.popup-task-course {
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+.popup-task-due {
+	font-size: 11px;
+	font-weight: 500;
+	color: var(--text-secondary);
+	white-space: nowrap;
+	flex-shrink: 0;
+}
+
+.popup-task-due.urgent {
+	color: var(--warn-text);
+}
+
+.popup-task-due.overdue {
+	color: var(--danger-text);
+}
+
+.popup-tasks-empty {
+	padding: 18px 12px;
+	text-align: center;
+	font-size: 12px;
+	color: var(--text-tertiary);
+}
+
+/* Primary 2x2 Tool Tiles */
+.tool-grid {
+	display: grid;
+	grid-template-columns: 1fr 1fr;
+	gap: 8px;
+}
+
+.tool-tile {
+	display: flex;
+	align-items: center;
+	gap: 9px;
+	padding: 10px 11px;
+	border-radius: var(--r-md);
+	border: 1px solid var(--border);
+	background: var(--surface-card);
+	color: var(--text-primary);
+	text-align: right;
+	transition:
+		background-color var(--dur-fast) var(--ease),
+		border-color var(--dur-fast) var(--ease),
+		transform var(--dur-fast) var(--ease);
+}
+
+.tool-tile:hover {
+	background: var(--surface-raised);
+	border-color: var(--accent-border);
+	transform: translateY(-1px);
+}
+
+.tool-tile:active {
+	transform: translateY(0);
+}
+
+.tool-tile-icon {
+	width: 30px;
+	height: 30px;
+	border-radius: var(--r-sm);
+	background: var(--accent-soft);
+	border: 1px solid var(--accent-border);
+	color: var(--accent-text);
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	flex-shrink: 0;
+}
+
+.tool-tile-text {
+	display: flex;
+	flex-direction: column;
+	min-width: 0;
+}
+
+.tool-tile-title {
+	font-size: 12.5px;
+	font-weight: 600;
+	line-height: 1.25;
+}
+
+.tool-tile-sub {
+	font-size: 10.5px;
+	color: var(--text-tertiary);
+	line-height: 1.3;
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+.popup-footer-bar {
+	height: 2px;
+	background: linear-gradient(90deg, transparent, var(--accent), transparent);
+	opacity: 0.7;
+}

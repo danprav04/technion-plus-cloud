@@ -270,9 +270,12 @@ export function buildWebworkAssignments(
 	}
 
 	const coursesLookup = buildCourseNameLookup(moodleCourses);
+	const rawEntries =
+		moodleCourses instanceof Map ? Array.from(moodleCourses.entries()) : Object.entries(moodleCourses);
 	const nameToCourseNum = new Map<string, string | null>();
-	for (const [num, name] of coursesLookup.entries()) {
-		const trimmed = name.trim();
+	for (const [num, name] of rawEntries) {
+		const trimmed = (name ?? "").trim();
+		if (!trimmed) continue;
 		if (!nameToCourseNum.has(trimmed)) nameToCourseNum.set(trimmed, num);
 		else if (nameToCourseNum.get(trimmed) !== num) nameToCourseNum.set(trimmed, null);
 	}

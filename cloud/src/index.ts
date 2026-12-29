@@ -1172,7 +1172,7 @@ async function handlePushTest(request: Request, env: Env): Promise<Response> {
 	const res = await sendPushToAll(
 		env,
 		{
-			title: "Technion++ Cloud",
+			title: "TechniOne Cloud",
 			body: "ההתראות פעילות במכשיר זה! 🎉",
 			tag: "tpp-test",
 			url: "/",

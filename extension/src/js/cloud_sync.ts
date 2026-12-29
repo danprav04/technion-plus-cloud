@@ -77,7 +77,7 @@ async function saveStorageSafe(data: Partial<StorageData>, context: string): Pro
 	try {
 		await chrome.storage.local.set(data);
 	} catch (err) {
-		console.error(`TPP: cloud sync failed saving storage (${context}) —`, err);
+		console.error(`TechniOne: cloud sync failed saving storage (${context}) —`, err);
 	}
 }
 
@@ -96,10 +96,10 @@ async function postCloudJsonBestEffort(url: string, token: string, body: unknown
 			FETCH_TIMEOUT_MS
 		);
 		if (!res.ok) {
-			console.error(`TPP: ${label} returned HTTP ${res.status}`);
+			console.error(`TechniOne: ${label} returned HTTP ${res.status}`);
 		}
 	} catch (err) {
-		console.error(`TPP: ${label} failed —`, err);
+		console.error(`TechniOne: ${label} failed —`, err);
 	}
 }
 
@@ -114,7 +114,7 @@ async function executeRemoteSyncGradesCommand(baseUrl: string, token: string): P
 	try {
 		gradeRes = await TE_syncGrades({allowLoginTab: true, reason: "pwa_request"});
 	} catch (err) {
-		console.error("TPP: remote sync_grades command failed —", err);
+		console.error("TechniOne: remote sync_grades command failed —", err);
 		gradeRes = {
 			at: Date.now(),
 			ok: false,
@@ -382,7 +382,7 @@ async function gatherCloudPayload(): Promise<{
 			}
 		}
 	} catch (err) {
-		console.error("TPP: cloud sync failed gathering moodle —", err);
+		console.error("TechniOne: cloud sync failed gathering moodle —", err);
 		sources.moodle = {ok: false, error: classifyError(err), count: 0};
 	}
 
@@ -409,7 +409,7 @@ async function gatherCloudPayload(): Promise<{
 			}
 		}
 	} catch (err) {
-		console.error("TPP: cloud sync failed gathering cs —", err);
+		console.error("TechniOne: cloud sync failed gathering cs —", err);
 		sources.cs = {ok: false, error: classifyError(err), count: 0};
 	}
 
@@ -525,16 +525,20 @@ async function gatherCloudPayload(): Promise<{
 			sources.webwork = {ok: true, error: null, count: webworkItems.length};
 		}
 	} catch (err) {
-		console.error("TPP: cloud sync failed gathering webwork —", err);
+		console.error("TechniOne: cloud sync failed gathering webwork —", err);
 		sources.webwork = {ok: false, error: classifyError(err), count: 0};
 	}
 
 	try {
-		const uaItems = buildUserAgendaAssignments(data.user_agenda ?? {}, data.pinned_assignments ?? [], coursesLookup);
+		const uaItems = buildUserAgendaAssignments(
+			data.user_agenda ?? {},
+			data.pinned_assignments ?? [],
+			coursesLookup
+		);
 		assignments.push(...uaItems);
 		sources.ua = {ok: true, error: null, count: uaItems.length};
 	} catch (err) {
-		console.error("TPP: cloud sync failed gathering ua —", err);
+		console.error("TechniOne: cloud sync failed gathering ua —", err);
 		sources.ua = {ok: false, error: classifyError(err), count: 0};
 	}
 
@@ -792,7 +796,7 @@ async function runCloudSync(reason: string, allowRemoteCommands = true): Promise
 
 		return finalStatus;
 	} catch (err) {
-		console.error("TPP: cloud sync failed —", err);
+		console.error("TechniOne: cloud sync failed —", err);
 		const status: CloudSyncStatus = {
 			at: Date.now(),
 			ok: false,
@@ -864,7 +868,7 @@ export async function TE_testCloudConnection(
 
 		return {ok: true, error: null, serverTime: dashJson.serverTime};
 	} catch (err) {
-		console.error("TPP: cloud connection test failed —", err);
+		console.error("TechniOne: cloud connection test failed —", err);
 		return {ok: false, error: classifyError(err)};
 	}
 }

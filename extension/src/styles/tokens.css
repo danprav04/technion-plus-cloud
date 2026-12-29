@@ -1,0 +1,145 @@
+/* TechniOne Design System — Obsidian & Indigo (aligned with TechniOne Cloud) */
+
+:root {
+	--font-ui: "Heebo", "Segoe UI", -apple-system, BlinkMacSystemFont, Arial, sans-serif;
+	--font-mono: ui-monospace, "SF Mono", "Cascadia Mono", Consolas, Menlo, monospace;
+
+	/* Accent: Linear / Technion Indigo */
+	--accent: #5e6ad2;
+	--accent-hover: #6e7be2;
+	--accent-soft: rgba(94, 106, 210, 0.14);
+	--accent-border: rgba(94, 106, 210, 0.36);
+	--accent-text: #a5b4fc;
+	--accent-halo: rgba(94, 106, 210, 0.45);
+
+	/* Semantic */
+	--danger: #ef4444;
+	--danger-soft: rgba(239, 68, 68, 0.12);
+	--danger-border: rgba(239, 68, 68, 0.32);
+	--danger-text: #fca5a5;
+
+	--warn: #f59e0b;
+	--warn-soft: rgba(245, 158, 11, 0.12);
+	--warn-border: rgba(245, 158, 11, 0.32);
+	--warn-text: #fcd34d;
+
+	--success: #10b981;
+	--success-soft: rgba(16, 185, 129, 0.12);
+	--success-border: rgba(16, 185, 129, 0.32);
+	--success-text: #6ee7b7;
+
+	/* Assignment system badges */
+	--sys-moodle-bg: rgba(245, 158, 11, 0.13);
+	--sys-moodle-border: rgba(245, 158, 11, 0.3);
+	--sys-moodle-text: #fbbf24;
+	--sys-moodle-dot: #f59e0b;
+
+	--sys-cs-bg: rgba(56, 189, 248, 0.13);
+	--sys-cs-border: rgba(56, 189, 248, 0.3);
+	--sys-cs-text: #7dd3fc;
+	--sys-cs-dot: #38bdf8;
+
+	--sys-webwork-bg: rgba(16, 185, 129, 0.13);
+	--sys-webwork-border: rgba(16, 185, 129, 0.3);
+	--sys-webwork-text: #6ee7b7;
+	--sys-webwork-dot: #10b981;
+
+	--sys-ua-bg: rgba(167, 139, 250, 0.14);
+	--sys-ua-border: rgba(167, 139, 250, 0.32);
+	--sys-ua-text: #c4b5fd;
+	--sys-ua-dot: #a78bfa;
+
+	/* Radii & Motion */
+	--r-xs: 6px;
+	--r-sm: 8px;
+	--r-md: 11px;
+	--r-lg: 14px;
+	--r-xl: 18px;
+	--r-pill: 999px;
+
+	--ease: cubic-bezier(0.16, 1, 0.3, 1);
+	--dur-fast: 120ms;
+	--dur-med: 180ms;
+
+	/* Dark Theme Elevation Ladder (Default) */
+	color-scheme: dark;
+	--canvas: #08090a;
+	--surface-recessed: #050506;
+	--surface-subtle: #0e0f12;
+	--surface-card: #131418;
+	--surface-raised: #191b20;
+	--surface-overlay: #202228;
+	--surface-active: #282b33;
+	--surface-glass: rgba(15, 16, 20, 0.84);
+
+	--border: rgba(255, 255, 255, 0.07);
+	--border-strong: rgba(255, 255, 255, 0.13);
+	--border-focus: rgba(94, 106, 210, 0.65);
+	--specular: rgba(255, 255, 255, 0.08);
+
+	--shadow-card: 0 4px 16px -2px rgba(0, 0, 0, 0.45);
+	--shadow-raised: 0 14px 36px -8px rgba(0, 0, 0, 0.65);
+
+	--text-primary: #ededed;
+	--text-secondary: #a1a1aa;
+	--text-tertiary: #71717a;
+	--text-muted: #52525b;
+}
+
+:root[data-resolved-theme="light"] {
+	color-scheme: light;
+
+	--accent-soft: rgba(94, 106, 210, 0.1);
+	--accent-border: rgba(94, 106, 210, 0.3);
+	--accent-text: #4349b8;
+	--accent-halo: rgba(94, 106, 210, 0.28);
+
+	--danger-soft: rgba(239, 68, 68, 0.09);
+	--danger-border: rgba(239, 68, 68, 0.28);
+	--danger-text: #b91c1c;
+
+	--warn-soft: rgba(245, 158, 11, 0.1);
+	--warn-border: rgba(245, 158, 11, 0.3);
+	--warn-text: #b45309;
+
+	--success-soft: rgba(16, 185, 129, 0.1);
+	--success-border: rgba(16, 185, 129, 0.28);
+	--success-text: #047857;
+
+	--sys-moodle-bg: rgba(245, 158, 11, 0.12);
+	--sys-moodle-border: rgba(245, 158, 11, 0.3);
+	--sys-moodle-text: #b45309;
+
+	--sys-cs-bg: rgba(14, 165, 233, 0.12);
+	--sys-cs-border: rgba(14, 165, 233, 0.28);
+	--sys-cs-text: #0369a1;
+
+	--sys-webwork-bg: rgba(16, 185, 129, 0.12);
+	--sys-webwork-border: rgba(16, 185, 129, 0.28);
+	--sys-webwork-text: #047857;
+
+	--sys-ua-bg: rgba(139, 92, 246, 0.12);
+	--sys-ua-border: rgba(139, 92, 246, 0.28);
+	--sys-ua-text: #6d28d9;
+
+	--canvas: #f4f5f8;
+	--surface-recessed: #eaecf1;
+	--surface-subtle: #fafbfc;
+	--surface-card: #ffffff;
+	--surface-raised: #f4f5f8;
+	--surface-overlay: #ffffff;
+	--surface-active: #e6e9f2;
+	--surface-glass: rgba(255, 255, 255, 0.86);
+
+	--border: rgba(15, 23, 42, 0.08);
+	--border-strong: rgba(15, 23, 42, 0.14);
+	--specular: rgba(255, 255, 255, 0.7);
+
+	--shadow-card: 0 2px 10px -2px rgba(15, 23, 42, 0.06), 0 0 0 1px rgba(15, 23, 42, 0.03);
+	--shadow-raised: 0 14px 34px -8px rgba(15, 23, 42, 0.14);
+
+	--text-primary: #111318;
+	--text-secondary: #4b5563;
+	--text-tertiary: #6b7280;
+	--text-muted: #9ca3af;
+}

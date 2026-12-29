@@ -33,18 +33,13 @@ type StorageData = {
 	pinned_assignments: number[];
 	cal_seen: number;
 	organizer_fullscreen: boolean;
-	filter_toggles: {
-		appeals: boolean;
-		zooms: boolean;
-		attendance: boolean;
-		reserveDuty: boolean;
-	};
+	filter_toggles: MoodleFilterToggles;
 
 	// --- Module: Moodle ---
 	moodle_cal_enabled: boolean;
 	moodle_cal_prop: string;
 	moodle_cal_max: number;
-	moodle_cal_courses: {[key: HWAssignment["course"]]: string};
+	moodle_cal_courses: {[key: string]: string};
 	moodle_cal_finished: number[];
 
 	// --- Module: CS System ---
@@ -79,7 +74,7 @@ type StorageData = {
 	panopto_hide_sidebar: boolean;
 
 	// --- Module: Bus Lines ---
-	bus_alerts: BusArrival.lineNumber[];
+	bus_alerts: string[];
 	bus_station: number;
 	bus_time: number;
 	allow_timings: boolean;
@@ -104,15 +99,17 @@ type StorageData = {
 	cloud_autonomous_moodle: boolean;
 };
 
+type MoodleFilterToggles = {
+	appeals: boolean;
+	zooms: boolean;
+	attendance: boolean;
+	reserveDuty: boolean;
+};
+
 type CloudSyncFeeds = {
 	moodle?: {
 		calProp: string;
-		filterToggles: {
-			appeals: boolean;
-			zooms: boolean;
-			attendance: boolean;
-			reserveDuty: boolean;
-		};
+		filterToggles: MoodleFilterToggles;
 	} | null;
 };
 
@@ -171,19 +168,19 @@ type ExtendedStorageData = StorageData & {username_ext: string; password: string
 
 type HWSystem = "moodle" | "cs" | "webwork" | "ua";
 
-// If a property is not present, it is due to the assignment being a user-added assignment ("ua")
 type HWAssignment = {
 	eventID: number;
 	name: string;
 	description: string;
 	course?: string;
+	courseNum?: string | null;
 	sys: HWSystem;
 	done: boolean;
 	pinned: boolean;
 	timestamp: number;
 	finalDate?: string;
+	url?: string | null;
 	newEh?: boolean;
-	goToFunc?: () => void;
 };
 
 type Semester = "חורף" | "אביב" | "קיץ";
@@ -227,11 +224,11 @@ type CalculatorCourse = {
 };
 
 type WebWorkAssignment = {
-	h: string; // Homework name
-	ts: number; // Timestamp
-	due: string; // Due date as string
-	seen: boolean; // Seen by user
-	done: boolean; // Done by user
+	h: string;
+	ts: number;
+	due: string;
+	seen: boolean;
+	done: boolean;
 };
 
 type WebWorkCourse = {
@@ -241,20 +238,18 @@ type WebWorkCourse = {
 };
 
 type RecordingCourse = {
-	n: string; // Course name
+	n: string;
 	v: {
-		// Course data
-		vn: string; // Recording name
-		l: string; // Recording ID
-		p: number; // Panopto or the old Video Server (always Panopto)
-		t: number; // Lecture or Exercise
-		b: string; // No clue
+		vn: string;
+		l: string;
+		p: number;
+		t: number;
+		b: string;
 	}[];
-	a?: string; // Course Alias
+	a?: string;
 };
 
 type BusVisit = {
-	// Not the full data, only the relevant parts for the extension
 	line_name: string;
 	eta: string;
 	static_info: {
@@ -269,18 +264,30 @@ type BusVisit = {
 };
 
 type BusArrival = {
-	// Processed bus arrival data for display
 	lineNumber: string;
 	destination: string;
 	timeInMinutes: number;
 	firstEh?: boolean;
 };
 
+type BusStation = {
+	name: string;
+	val: number;
+};
+
+type FoodPlace = {
+	restaurant_name: string;
+	details: string;
+	location: string;
+};
+
 type DownloadItem = {
-	sys: number; // URL prefix (Moodle / Panopto / CS websites)
-	sub_pre: string; // URL midfix (e.g. course name)
+	sys: number;
+	sub_pre: string;
 	list: {
-		u: string; // URL suffix (e.g. file name on server)
-		n: string; // File name to save as
+		u: string;
+		n: string;
 	}[];
 };
+
+type HubSection = "assignments" | "gpa" | "tools" | "campus" | "settings";

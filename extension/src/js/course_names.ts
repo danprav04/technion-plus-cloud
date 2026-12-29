@@ -142,9 +142,8 @@ export function parseUnresolvedCourseLabel(raw: string | null | undefined): Pars
 	}
 
 	// Category-style fallback: "01140020.2026.200", "01140020,2026,200", "01140020, 200"
-	const catMatch = /^\s*(?:SM)?(\d{5,8})(?:\s*[.,\-–/]\s*(?:20\d{2}|19\d{2}))?(?:\s*[.,\-–/]\s*(200|201|202))?\s*$/i.exec(
-		trimmed
-	);
+	const catMatch =
+		/^\s*(?:SM)?(\d{5,8})(?:\s*[.,\-–/]\s*(?:20\d{2}|19\d{2}))?(?:\s*[.,\-–/]\s*(200|201|202))?\s*$/i.exec(trimmed);
 	if (catMatch) {
 		return {
 			unresolved: true,
@@ -195,7 +194,10 @@ export function isNumericCourseName(raw: string | null | undefined): boolean {
  * human-readable name can be extracted.
  */
 export function parseMoodleCourseHeading(rawHeading: string): {num: string; name: string} | null {
-	const cleaned = rawHeading.replace(/[\u200e\u200f\u202a-\u202e]/g, "").replace(/\s+/g, " ").trim();
+	const cleaned = rawHeading
+		.replace(/[\u200e\u200f\u202a-\u202e]/g, "")
+		.replace(/\s+/g, " ")
+		.trim();
 	if (!cleaned) return null;
 
 	const withoutSemester = cleaned.replace(/\s*[-–—]\s*(?:קיץ|חורף|אביב)(?=$|\s*[-–—])/g, "").trim();
@@ -518,7 +520,11 @@ export async function resolveMissingCourseNamesViaSap(
 			}
 
 			const fetchedBySap = new Map<string, string>();
-			for (let i = 0, batchIdx = 0; i < orderedSapNums.length && batchIdx < SAP_MAX_BATCHES; i += SAP_MAX_CLAUSES_PER_BATCH, batchIdx++) {
+			for (
+				let i = 0, batchIdx = 0;
+				i < orderedSapNums.length && batchIdx < SAP_MAX_BATCHES;
+				i += SAP_MAX_CLAUSES_PER_BATCH, batchIdx++
+			) {
 				const slice = orderedSapNums.slice(i, i + SAP_MAX_CLAUSES_PER_BATCH);
 				const batchMap = await fetchSapFilterBatch(slice);
 				for (const [sapNum, name] of batchMap.entries()) {

@@ -1,33 +1,23 @@
 @import "colours.css";
 
 #TP_bigbox {
-	padding: 1rem 2.5rem 1rem;
-	border-bottom: 0.125rem solid #f2f2f2;
+	padding: 1rem 2.5rem;
+	border-bottom: 1px solid #e5e7eb;
 	margin-bottom: 1rem;
 }
 
-#TP_bigbox #card-title {
-	height: 2rem;
-	line-height: 2rem;
-	white-space: normal;
-	float: right;
-	color: #333333;
-	font-size: 1.125rem;
-	font-weight: normal;
-	font-family: "72", "72full", Arial, Helvetica, sans-serif;
-}
-
 #TP_infobox {
-	border: solid var(--prim-dark);
-	border-width: 0 5px;
+	border: 1px solid rgba(94, 106, 210, 0.35);
+	border-radius: 10px;
+	overflow: hidden;
 	clear: both;
-	border-radius: 4px;
+	box-shadow: 0 4px 14px -4px rgba(17, 19, 29, 0.14);
 }
 
 #TP_infobox .properties-section {
 	background: var(--prim-dark);
-	color: #fff;
-	padding: 10px 8px;
+	color: #ededed;
+	padding: 10px 12px;
 	width: auto;
 }
 
@@ -42,11 +32,11 @@
 	float: left;
 	display: flex;
 	align-items: center;
-	padding: 0.2em 0.4em;
+	padding: 0.2em 0.5em;
 	background-color: var(--prim-kot);
-	border-radius: 4px;
+	border-radius: 6px;
 	box-sizing: content-box;
-	border: 1px solid #fff;
+	border: 1px solid rgba(255, 255, 255, 0.22);
 	height: calc(0.8em - 2px);
 	cursor: pointer;
 	margin-right: 0.5em;
@@ -58,16 +48,12 @@
 
 #TP_infobox .TP_expand::before {
 	content: "הרחב";
-	font-size: 0.6em;
+	font-size: 0.65em;
 	margin-left: 0.4em;
 }
 
 #TP_infobox .TP_expand[data-expanded="true"]::before {
 	content: "צמצם";
-}
-
-#TP_infobox .TP_expand[data-expanded="true"] .icon-resize-full {
-	background-position: -384px -96px;
 }
 
 #TP_infobox small {
@@ -81,8 +67,8 @@
 	line-height: initial;
 	display: flex;
 	align-items: center;
-	gap: 0.2em;
-	font-size: 1.125em;
+	gap: 0.35em;
+	font-size: 1.05em;
 }
 
 #TP_infobox input[type="checkbox"] {

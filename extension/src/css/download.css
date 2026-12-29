@@ -1,3 +1,5 @@
+@import "colours.css";
+
 .tplus_hidden {
 	display: none !important;
 }
@@ -16,34 +18,36 @@ label.tplus_download div,
 a.tplus_download,
 label.tplus_download {
 	cursor: pointer;
-	display: inline-block !important;
-	padding: 0.25rem 0.7rem;
-	line-height: 1rem;
-	font-size: 0.9rem;
-	border-radius: 4px;
+	display: inline-flex !important;
+	align-items: center;
+	gap: 5px;
+	padding: 0.3rem 0.72rem;
+	line-height: 1.15;
+	font-size: 0.85rem;
+	border-radius: 7px;
 	text-decoration: none !important;
-	letter-spacing: 0.03rem;
-	font-family: "Segoe UI", arial, sans-serif;
+	font-family: "Heebo", "Segoe UI", arial, sans-serif;
 	margin: 2px;
 	background-color: var(--sec-light);
-	color: #0c0c0d !important;
-	border: 0;
+	color: #1e2240 !important;
+	border: 1px solid rgba(94, 106, 210, 0.28);
 	font-weight: 500;
-	box-shadow:
-		0 3px 1px -2px rgb(255, 214, 214, 0.2),
-		0 2px 2px 0 rgb(0, 0, 0, 0.14),
-		0 1px 5px 0 rgb(0, 0, 0, 0.12);
+	box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+	transition:
+		background-color 120ms ease,
+		border-color 120ms ease;
 	user-select: none;
-	-webkit-user-select: none;
 }
 
 a.tplus_download:hover {
 	background-color: var(--sec-norm);
+	border-color: rgba(94, 106, 210, 0.45);
 }
 
 label.tplus_download {
 	background-color: var(--sec-dark);
-	color: #f9f9fa !important;
+	border-color: var(--sec-darker);
+	color: #ffffff !important;
 }
 
 label.tplus_download:hover {
@@ -56,22 +60,17 @@ div.tplus_fieldset {
 
 div.tplus_fieldset fieldset {
 	display: inline-block;
-	border: 1px solid #ddd;
-	padding: 6px 11px 12px;
-	margin: 0 4px 20px;
+	border: 1px solid rgba(94, 106, 210, 0.32);
+	border-radius: 10px;
+	padding: 8px 12px 12px;
+	margin: 0 4px 18px;
 }
 
 div.tplus_fieldset fieldset legend {
-	padding: 1px 6px 5px;
-	color: #043766;
+	padding: 0 8px;
+	color: var(--sec-dark);
 	font-weight: 700;
-	font-size: 14px;
-	letter-spacing: 0.05em;
+	font-size: 13px;
+	letter-spacing: -0.01em;
 	direction: ltr;
-}
-
-div.tplus_fieldset fieldset legend::after {
-	content: "++";
-	display: inline-block;
-	vertical-align: super;
 }

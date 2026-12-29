@@ -894,7 +894,7 @@ export function renderGradesView(container, state) {
 			<div class="view-header view-header-empty-grades">
 				<div class="view-header-text">
 					<h1 class="view-title">ציונים וממוצע</h1>
-					<p class="view-subtitle">חישוב ממוצע אקדמי זהה למחשבון <span dir="ltr" class="ltr-inline">Technion++</span></p>
+					<p class="view-subtitle">חישוב ממוצע אקדמי זהה למחשבון <span dir="ltr" class="ltr-inline">TechniOne</span></p>
 				</div>
 				<div class="view-header-actions">
 					${renderGradesSyncControl(state, {align: "end"})}
@@ -903,7 +903,7 @@ export function renderGradesView(container, state) {
 			<div class="card-slick empty-state">
 				<div class="empty-icon">${ICONS.grades}</div>
 				<h3 class="empty-title">אין עדיין ציונים מסונכרנים</h3>
-				<p class="empty-text">ייבאו או הוסיפו קורסים במחשבון הציונים של <span dir="ltr" class="ltr-inline">Technion++</span> ובצעו סנכרון, או משכו ציונים ישירות מהתוסף בדפדפן.</p>
+				<p class="empty-text">ייבאו או הוסיפו קורסים במחשבון הציונים של <span dir="ltr" class="ltr-inline">TechniOne</span> ובצעו סנכרון, או משכו ציונים ישירות מהתוסף בדפדפן.</p>
 				<div class="empty-actions">
 					${renderGradesSyncControl(state, {align: "center", primary: true})}
 				</div>
@@ -930,7 +930,7 @@ export function renderGradesView(container, state) {
 		<div class="view-header has-actions">
 			<div class="view-header-text">
 				<h1 class="view-title">ציונים וממוצע</h1>
-				<p class="view-subtitle">חישוב ממוצע אקדמי בהתאמה למחשבון <span dir="ltr" class="ltr-inline">Technion++</span></p>
+				<p class="view-subtitle">חישוב ממוצע אקדמי בהתאמה למחשבון <span dir="ltr" class="ltr-inline">TechniOne</span></p>
 			</div>
 			<div class="view-header-actions">
 				${renderGradesSyncControl(state, {align: "end"})}

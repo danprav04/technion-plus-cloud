@@ -1,0 +1,276 @@
+import {useEffect, useMemo, useState} from "preact/hooks";
+import {getSystemLabel, loadAllAssignments, toggleAssignmentDone} from "../../js/core/assignments.js";
+import {openHub} from "../../js/core/hub_nav.js";
+import {QUICK_JUMP_LINKS} from "../../js/core/links.js";
+import {setStorage, useStorage} from "../../js/core/storage.js";
+import {formatDueCountdown, formatRelativeTime, resetBadge} from "../../js/utils.js";
+import {BrandMark} from "../components/BrandMark";
+import {Icon} from "../components/Icons";
+import {Switch} from "../components/Switch";
+
+const POPUP_KEYS: (keyof StorageData)[] = [
+	"enable_login",
+	"quick_login",
+	"alerts_sound",
+	"custom_name",
+	"custom_link",
+	"cloud_sync_enabled",
+	"cloud_sync_last",
+	"dl_current",
+];
+
+export function PopupApp() {
+	const [st, ready] = useStorage(POPUP_KEYS);
+	const [assignments, setAssignments] = useState<HWAssignment[]>([]);
+	const [loadingTasks, setLoadingTasks] = useState(true);
+	const [busError, setBusError] = useState(false);
+
+	useEffect(() => {
+		void (async () => {
+			const bg = await chrome.action.getBadgeBackgroundColor({});
+			if (bg[0] === 215 && bg[1] === 0 && bg[2] === 34) setBusError(true);
+			await resetBadge();
+		})();
+	}, []);
+
+	useEffect(() => {
+		let cancelled = false;
+		setLoadingTasks(true);
+		void (async () => {
+			// Load instant local assignments first, then enrich with live Moodle/CS feeds.
+			const local = await loadAllAssignments({includeExternalFeeds: false});
+			if (!cancelled) setAssignments(local.assignments);
+			const full = await loadAllAssignments({includeExternalFeeds: true});
+			if (!cancelled) {
+				setAssignments(full.assignments);
+				setLoadingTasks(false);
+			}
+		})();
+		return () => {
+			cancelled = true;
+		};
+	}, []);
+
+	const topUpcoming = useMemo(() => assignments.filter((a) => !a.done).slice(0, 4), [assignments]);
+
+	const jumpLinks = useMemo(() => {
+		const list = [...QUICK_JUMP_LINKS];
+		if (st.custom_name && st.custom_link) {
+			list.push({
+				id: "custom",
+				label: st.custom_name,
+				url: st.custom_link,
+				title: st.custom_name,
+			});
+		}
+		return list;
+	}, [st.custom_name, st.custom_link]);
+
+	const cloudStatus = useMemo(() => {
+		if (!st.cloud_sync_enabled) return null;
+		const last = st.cloud_sync_last;
+		if (!last) return {dot: "dot-warn", label: "ממתין"};
+		if (last.ok) return {dot: "dot-ok", label: formatRelativeTime(last.at).replace("לפני ", "")};
+		return {dot: "dot-err", label: "שגיאה"};
+	}, [st.cloud_sync_enabled, st.cloud_sync_last]);
+
+	const handleToggleDone = async (item: HWAssignment) => {
+		setAssignments((prev) =>
+			prev.map((row) => (row.sys === item.sys && row.eventID === item.eventID ? {...row, done: !row.done} : row))
+		);
+		await toggleAssignmentDone(item);
+	};
+
+	const openExternal = (url: string | null | undefined) => {
+		if (!url) return;
+		void chrome.tabs.create({url});
+	};
+
+	return (
+		<div class="popup-shell">
+			<header class="popup-header">
+				<BrandMark size={24} />
+				<div class="popup-header-actions">
+					{cloudStatus && (
+						<button
+							type="button"
+							class="cloud-pill"
+							onClick={() => void openHub("/settings/cloud")}
+							title="הגדרות TechniOne Cloud"
+						>
+							<span class={`dot ${cloudStatus.dot}`} />
+							<span>{cloudStatus.label}</span>
+						</button>
+					)}
+					<button
+						type="button"
+						class="icon-btn"
+						onClick={() => void openHub("/settings/account")}
+						aria-label="הגדרות"
+						title="הגדרות"
+					>
+						<Icon name="settings" size={16} />
+					</button>
+				</div>
+			</header>
+
+			<div class="popup-body">
+				{busError && (
+					<div class="banner banner-danger">
+						<span>אירעה שגיאה בהתראת אוטובוס. התראות קיימות נמחקו.</span>
+					</div>
+				)}
+
+				{ready && !st.enable_login && (
+					<div class="banner banner-warn">
+						<span>טרם הוגדרו פרטי התחברות</span>
+						<button type="button" class="btn btn-xs" onClick={() => void openHub("/settings/account")}>
+							הגדרה
+						</button>
+					</div>
+				)}
+
+				<div class="popup-toggles">
+					<Switch
+						id="quick-login-sw"
+						checked={st.quick_login}
+						label="חיבור אוטומטי"
+						onChange={(val) => void setStorage({quick_login: val}, "popupQuickLogin")}
+					/>
+					<Switch
+						id="alerts-sound-sw"
+						checked={st.alerts_sound}
+						label="צליל התראות"
+						onChange={(val) => void setStorage({alerts_sound: val}, "popupSound")}
+					/>
+				</div>
+
+				<div class="quick-jump" aria-label="קישורים מהירים">
+					{jumpLinks.map((link) => (
+						<a
+							key={link.id}
+							class="jump-pill"
+							href={link.url}
+							title={link.title}
+							target="_blank"
+							rel="noopener noreferrer"
+						>
+							{link.label}
+						</a>
+					))}
+				</div>
+
+				<section aria-label="מטלות קרובות">
+					<div class="section-head">
+						<span class="section-title">
+							מטלות קרובות
+							{topUpcoming.length > 0 && ` (${assignments.filter((a) => !a.done).length})`}
+						</span>
+						<button type="button" class="section-link" onClick={() => void openHub("/assignments")}>
+							<span>הכל</span>
+							<Icon name="arrowLeft" size={12} />
+						</button>
+					</div>
+					<div class="popup-tasks">
+						{topUpcoming.length === 0 ? (
+							<div class="popup-tasks-empty">
+								{loadingTasks ? (
+									<div style={{display: "inline-flex", alignItems: "center", gap: "8px"}}>
+										<span class="spinner" />
+										<span>טוען מטלות...</span>
+									</div>
+								) : (
+									"אין מטלות פתוחות כרגע 🎉"
+								)}
+							</div>
+						) : (
+							topUpcoming.map((item) => {
+								const due = formatDueCountdown(item.timestamp);
+								return (
+									<div key={`${item.sys}:${item.eventID}`} class="popup-task-row">
+										<button
+											type="button"
+											class="task-check"
+											title="סמן כהושלמה"
+											aria-label={`סמן את ${item.name} כהושלמה`}
+											onClick={() => void handleToggleDone(item)}
+										>
+											<Icon name="check" size={11} />
+										</button>
+										<button
+											type="button"
+											class="popup-task-main"
+											onClick={() =>
+												item.url ? openExternal(item.url) : void openHub("/assignments")
+											}
+										>
+											<span class="popup-task-title">{item.name}</span>
+											<span class="popup-task-meta">
+												<span class={`dot dot-${item.sys}`} />
+												<span>{getSystemLabel(item.sys)}</span>
+												{item.course && <span class="popup-task-course">· {item.course}</span>}
+											</span>
+										</button>
+										<span
+											class={`popup-task-due tnum${due.tone !== "normal" ? ` ${due.tone}` : ""}`}
+										>
+											{due.label}
+										</span>
+									</div>
+								);
+							})
+						)}
+					</div>
+				</section>
+
+				<section aria-label="כלים">
+					<div class="tool-grid">
+						<button type="button" class="tool-tile" onClick={() => void openHub("/assignments")}>
+							<span class="tool-tile-icon">
+								<Icon name="tasks" size={16} />
+							</span>
+							<span class="tool-tile-text">
+								<span class="tool-tile-title">המרחב שלי</span>
+								<span class="tool-tile-sub">כל המטלות במקום אחד</span>
+							</span>
+						</button>
+						<button type="button" class="tool-tile" onClick={() => void openHub("/gpa")}>
+							<span class="tool-tile-icon">
+								<Icon name="graduation" size={16} />
+							</span>
+							<span class="tool-tile-text">
+								<span class="tool-tile-title">מחשבון ממוצע</span>
+								<span class="tool-tile-sub">ציונים ונק"ז</span>
+							</span>
+						</button>
+						<button type="button" class="tool-tile" onClick={() => void openHub("/tools/pdf")}>
+							<span class="tool-tile-icon">
+								<Icon name="fileText" size={16} />
+							</span>
+							<span class="tool-tile-text">
+								<span class="tool-tile-title">PDF כהה←בהיר</span>
+								<span class="tool-tile-sub">המרה להדפסה (A4)</span>
+							</span>
+						</button>
+						<button
+							type="button"
+							class="tool-tile"
+							onClick={() => void openHub(st.dl_current ? "/tools/downloads" : "/campus/buses")}
+						>
+							<span class="tool-tile-icon">
+								<Icon name={st.dl_current ? "download" : "compass"} size={16} />
+							</span>
+							<span class="tool-tile-text">
+								<span class="tool-tile-title">{st.dl_current ? "הורדה פעילה" : "קמפוס ועוד"}</span>
+								<span class="tool-tile-sub">
+									{st.dl_current ? "צפה בתור ההורדות" : "אוטובוסים, קישורים, כלים"}
+								</span>
+							</span>
+						</button>
+					</div>
+				</section>
+			</div>
+			<div class="popup-footer-bar" />
+		</div>
+	);
+}

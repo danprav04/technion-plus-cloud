@@ -170,7 +170,7 @@ jobs:
           set -euo pipefail
           UPDATE_XML_URL="https://github.com/${GITHUB_REPOSITORY}/releases/latest/download/update.xml"
           cat > "${RUNNER_TEMP}/release-notes.md" <<EOF
-          **Technion Plus Plus ${TAG}** (Chrome Extension v${VERSION})
+          **TechniOne ${TAG}** (Chrome Extension v${VERSION})
 
           - Extension ID: \`${EXT_ID}\`
           - Update XML URL: \`${UPDATE_XML_URL}\`
@@ -185,13 +185,13 @@ jobs:
           else
             gh release create "${TAG}" --repo "${GITHUB_REPOSITORY}" \
               --target "${GITHUB_SHA}" \
-              --title "Technion Plus Plus ${TAG}" \
+              --title "TechniOne ${TAG}" \
               --notes-file "${RUNNER_TEMP}/release-notes.md" \
               dist-release/*
           fi
 
           {
-            echo "### Technion Plus Plus ${TAG} Published"
+            echo "### TechniOne ${TAG} Published"
             echo ""
             echo "| Field | Value |"
             echo "| --- | --- |"
@@ -199,7 +199,7 @@ jobs:
             echo "| \`version\` | \`${VERSION}\` |"
             echo "| \`update_xml_url\` | \`${UPDATE_XML_URL}\` |"
             echo "| \`crx_url\` | \`${CODEBASE_URL}\` |"
-            echo "| \`icon_url\` | \`https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/main/extension/src/icons/technion_plus_plus/icon-128.png\` |"
+            echo "| \`icon_url\` | \`https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/main/extension/src/icons/technione/icon-128.png\` |"
           } >> "${GITHUB_STEP_SUMMARY}"
 
       - name: Cleanup signing key

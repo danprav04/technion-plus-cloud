@@ -5,7 +5,7 @@ import globals from "globals";
 
 export default tseslint.config(
 	{
-		ignores: ["node_modules/", "dist/", "dist.zip", "source.zip"],
+		ignores: ["node_modules/", "dist/", "dist.zip", "source.zip", ".idea/"],
 	},
 	js.configs.recommended,
 	...tseslint.configs.recommended,
@@ -21,6 +21,7 @@ export default tseslint.config(
 		},
 		rules: {
 			"@typescript-eslint/no-explicit-any": "warn",
+			"@typescript-eslint/no-unused-vars": ["error", {argsIgnorePattern: "^_", varsIgnorePattern: "^_"}],
 			"no-case-declarations": "off",
 			"no-fallthrough": "warn",
 			"prefer-template": "warn",

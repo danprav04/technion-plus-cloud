@@ -727,7 +727,7 @@ export function generateScheduleIcs(scheduleData, events) {
 	const lines = [
 		"BEGIN:VCALENDAR",
 		"VERSION:2.0",
-		"PRODID:-//Technion++ Cloud//Weekly Schedule//HE",
+		"PRODID:-//TechniOne Cloud//Weekly Schedule//HE",
 		"CALSCALE:GREGORIAN",
 		"METHOD:PUBLISH",
 		"X-WR-CALNAME:מערכת שעות - טכניון",

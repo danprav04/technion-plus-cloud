@@ -1,43 +1,34 @@
 {
-	"name": "Technion Plus Plus",
-	"short_name": "Technion++",
-	"author": "Ethan \"67\" Amiran",
-	"description": "Get the Technion's web-experience out of the stone age.",
-	"homepage_url": "https://github.com/TheBooker66/Technion-Plus-Plus",
+	"name": "TechniOne",
+	"short_name": "TechniOne",
+	"author": "TechniOne",
+	"description": "הכל במקום אחד — מטלות, ממוצע, כלים והתחברות חכמה לטכניון.",
+	"homepage_url": "https://github.com/danprav04/technion-plus-cloud",
 	"icons": {
-		"16": "icons/technion_plus_plus/icon-16.png",
-		"32": "icons/technion_plus_plus/icon-32.png",
-		"48": "icons/technion_plus_plus/icon-48.png",
-		"128": "icons/technion_plus_plus/icon-128.png"
+		"16": "icons/technione/icon-16.png",
+		"32": "icons/technione/icon-32.png",
+		"48": "icons/technione/icon-48.png",
+		"128": "icons/technione/icon-128.png"
 	},
-	"version": "4.7.5",
+	"version": "5.0.0",
 	"manifest_version": 3,
-	"browser_specific_settings": {
-		"gecko": {
-			"id": "ethan.amiran@gmail.com",
-			"strict_min_version": "144.0",
-			"data_collection_permissions": {
-				"required": ["personallyIdentifyingInfo", "authenticationInfo"]
-			}
-		}
-	},
-	"minimum_chrome_version": "121.0",
+	"minimum_chrome_version": "121",
 	"background": {
 		"service_worker": "js/service_worker.js",
 		"type": "module"
 	},
 	"action": {
 		"default_icon": {
-			"16": "icons/technion_plus_plus/icon-16.png",
-			"32": "icons/technion_plus_plus/icon-32.png",
-			"48": "icons/technion_plus_plus/icon-48.png",
-			"128": "icons/technion_plus_plus/icon-128.png"
+			"16": "icons/technione/icon-16.png",
+			"32": "icons/technione/icon-32.png",
+			"48": "icons/technione/icon-48.png",
+			"128": "icons/technione/icon-128.png"
 		},
 		"default_popup": "html/popup.html",
-		"default_title": "Technion++"
+		"default_title": "TechniOne"
 	},
 	"options_ui": {
-		"page": "html/options.html",
+		"page": "html/hub.html",
 		"open_in_tab": true
 	},
 	"permissions": ["storage", "offscreen", "tabs", "notifications", "downloads", "alarms"],
@@ -51,42 +42,31 @@
 	"content_scripts": [
 		{
 			"js": ["js/login_script.js"],
-			"css": ["css/colours.css"],
 			"matches": [
 				"https://panoptotech.cloud.panopto.eu/*",
 				"https://bookme.technion.ac.il/*",
 				"https://login.microsoftonline.com/*",
-				"https://students.technion.ac.il/login/index.php"
-			]
-		},
-		{
-			"js": ["js/login_script.js"],
-			"css": ["css/colours.css"],
-			"matches": [
-				"https://moodle2222.technion.ac.il/",
-				"https://moodle2222.technion.ac.il/my/",
-				"https://moodle2222.technion.ac.il/*.php?*",
-				"https://moodle2222.technion.ac.il/login/index.php",
-				"https://moodle2223.technion.ac.il/",
-				"https://moodle2223.technion.ac.il/my/",
-				"https://moodle2223.technion.ac.il/*.php?*",
-				"https://moodle2223.technion.ac.il/login/index.php",
-				"https://moodle2324.technion.ac.il/",
-				"https://moodle2324.technion.ac.il/my/",
-				"https://moodle2324.technion.ac.il/*.php?*",
-				"https://moodle2324.technion.ac.il/login/index.php",
-				"https://moodle24.technion.ac.il/",
-				"https://moodle24.technion.ac.il/my/",
-				"https://moodle24.technion.ac.il/*.php?*",
-				"https://moodle24.technion.ac.il/login/index.php",
-				"https://moodle25.technion.ac.il/",
-				"https://moodle25.technion.ac.il/my/",
-				"https://moodle25.technion.ac.il/*.php?*",
-				"https://moodle25.technion.ac.il/login/index.php",
+				"https://students.technion.ac.il/login/index.php",
 				"https://moodle26.technion.ac.il/",
 				"https://moodle26.technion.ac.il/my/",
 				"https://moodle26.technion.ac.il/*.php?*",
 				"https://moodle26.technion.ac.il/login/index.php",
+				"https://moodle27.technion.ac.il/",
+				"https://moodle27.technion.ac.il/my/",
+				"https://moodle27.technion.ac.il/*.php?*",
+				"https://moodle27.technion.ac.il/login/index.php",
+				"https://moodle28.technion.ac.il/",
+				"https://moodle28.technion.ac.il/my/",
+				"https://moodle28.technion.ac.il/*.php?*",
+				"https://moodle28.technion.ac.il/login/index.php",
+				"https://moodle29.technion.ac.il/",
+				"https://moodle29.technion.ac.il/my/",
+				"https://moodle29.technion.ac.il/*.php?*",
+				"https://moodle29.technion.ac.il/login/index.php",
+				"https://moodle30.technion.ac.il/",
+				"https://moodle30.technion.ac.il/my/",
+				"https://moodle30.technion.ac.il/*.php?*",
+				"https://moodle30.technion.ac.il/login/index.php",
 				"https://grades.technion.ac.il/*",
 				"https://grades.cs.technion.ac.il/*",
 				"https://webcourse.cs.technion.ac.il/*",
@@ -114,12 +94,11 @@
 			"css": ["css/moodle.css", "css/moodle_colouring.css", "css/moodle_dark.css"],
 			"js": ["js/moodle.js"],
 			"matches": [
-				"https://moodle2222.technion.ac.il/*",
-				"https://moodle2223.technion.ac.il/*",
-				"https://moodle2324.technion.ac.il/*",
-				"https://moodle24.technion.ac.il/*",
-				"https://moodle25.technion.ac.il/*",
-				"https://moodle26.technion.ac.il/*"
+				"https://moodle26.technion.ac.il/*",
+				"https://moodle27.technion.ac.il/*",
+				"https://moodle28.technion.ac.il/*",
+				"https://moodle29.technion.ac.il/*",
+				"https://moodle30.technion.ac.il/*"
 			],
 			"run_at": "document_start"
 		},
@@ -143,7 +122,7 @@
 	],
 	"web_accessible_resources": [
 		{
-			"resources": ["css/colours.css", "icons/technion_plus_plus/logo.svg"],
+			"resources": ["icons/technione/icon.svg"],
 			"matches": ["https://*.technion.ac.il/*", "https://panoptotech.cloud.panopto.eu/*"]
 		},
 		{

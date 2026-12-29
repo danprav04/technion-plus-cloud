@@ -1,0 +1,295 @@
+import {buildUserAgendaAssignments, buildWebworkAssignments, parseCsIcal, parseMoodleIcal} from "../hw_parsers.js";
+import {buildCourseNameLookup, isNumericCourseName, lookupCourseName} from "../course_names.js";
+import {decodeLegacyId, getStorage, setStorage} from "./storage.js";
+import {MOODLE_BASE_URL} from "./links.js";
+
+export interface SourceFetchResult {
+	sys: HWSystem;
+	ok: boolean;
+	error: string | null;
+	items: HWAssignment[];
+}
+
+function cloudToHW(item: CloudAssignment): HWAssignment {
+	const ts = item.dueAt ?? 0;
+	const finalDate =
+		ts > 0 ? new Date(ts).toLocaleString("he-IL", {dateStyle: "short", timeStyle: "short"}) : undefined;
+	return {
+		eventID: item.eventId,
+		name: item.title,
+		description: item.description,
+		course: item.course ?? undefined,
+		courseNum: item.courseNum,
+		sys: item.sys,
+		done: item.done,
+		pinned: item.pinned,
+		timestamp: ts,
+		finalDate,
+		url: item.url,
+	};
+}
+
+function enrichCourseNames(items: HWAssignment[], lookup: Map<string, string>): HWAssignment[] {
+	return items.map((item) => {
+		if (!item.course && item.courseNum) {
+			const name = lookupCourseName(item.courseNum, lookup);
+			if (name) return {...item, course: name};
+		}
+		return item;
+	});
+}
+
+async function fetchWithTimeout(url: string, timeoutMs = 12_000): Promise<Response> {
+	const controller = new AbortController();
+	const id = setTimeout(() => controller.abort(), timeoutMs);
+	try {
+		return await fetch(url, {signal: controller.signal});
+	} finally {
+		clearTimeout(id);
+	}
+}
+
+export async function loadAllAssignments(options: {includeExternalFeeds?: boolean} = {}): Promise<{
+	assignments: HWAssignment[];
+	sources: SourceFetchResult[];
+}> {
+	const includeFeeds = options.includeExternalFeeds ?? true;
+	const st = await getStorage([
+		"moodle_cal_enabled",
+		"moodle_cal_prop",
+		"moodle_cal_courses",
+		"moodle_cal_finished",
+		"cs_cal_enabled",
+		"cs_cal_pass",
+		"cs_cal_finished",
+		"uidn_arr",
+		"webwork_cal_enabled",
+		"webwork_cal_courses",
+		"webwork_cal_events",
+		"user_agenda",
+		"pinned_assignments",
+		"filter_toggles",
+		"sap_course_names_cache",
+		"grades",
+		"enable_login",
+		"quick_login",
+	]);
+
+	const sapNames: Record<string, string> = {};
+	for (const [k, v] of Object.entries(st.sap_course_names_cache ?? {})) {
+		if (v?.name && !isNumericCourseName(v.name)) sapNames[k] = v.name;
+	}
+	const courseLookup = buildCourseNameLookup(st.moodle_cal_courses, sapNames, st.grades);
+	const sources: SourceFetchResult[] = [];
+
+	// Personal / user-added tasks (always instant from local storage)
+	const uaItems = buildUserAgendaAssignments(st.user_agenda ?? {}, st.pinned_assignments ?? []).map(cloudToHW);
+	sources.push({sys: "ua", ok: true, error: null, items: uaItems});
+
+	// WeBWorK cached events (always instant from local storage)
+	if (st.webwork_cal_enabled) {
+		const wwItems = buildWebworkAssignments(
+			st.webwork_cal_events ?? {},
+			st.webwork_cal_courses ?? {},
+			st.pinned_assignments ?? [],
+			courseLookup
+		).map(cloudToHW);
+		sources.push({sys: "webwork", ok: true, error: null, items: wwItems});
+	} else {
+		sources.push({sys: "webwork", ok: false, error: "disabled", items: []});
+	}
+
+	if (includeFeeds) {
+		const tasks: Promise<SourceFetchResult>[] = [];
+
+		// Moodle iCal
+		if (st.moodle_cal_enabled && st.moodle_cal_prop && st.moodle_cal_prop !== "0") {
+			tasks.push(
+				(async () => {
+					try {
+						const url = `${MOODLE_BASE_URL}/calendar/export_execute.php?preset_what=all&preset_time=recentupcoming&${st.moodle_cal_prop}`;
+						const res = await fetchWithTimeout(url);
+						if (!res.ok) return {sys: "moodle", ok: false, error: `http_${res.status}`, items: []};
+						const raw = await res.text();
+						if (!raw.includes("BEGIN:VCALENDAR")) {
+							return {sys: "moodle", ok: false, error: "auth", items: []};
+						}
+						const parsed = parseMoodleIcal(raw, {
+							courses: courseLookup,
+							finishedIds: st.moodle_cal_finished ?? [],
+							pinnedIds: st.pinned_assignments ?? [],
+							filterToggles: st.filter_toggles,
+							maxDescriptionLength: 400,
+						});
+						return {
+							sys: "moodle",
+							ok: true,
+							error: null,
+							items: enrichCourseNames(parsed.map(cloudToHW), courseLookup),
+						};
+					} catch {
+						return {sys: "moodle", ok: false, error: "network", items: []};
+					}
+				})()
+			);
+		} else {
+			sources.push({
+				sys: "moodle",
+				ok: false,
+				error: st.moodle_cal_enabled ? "unconfigured" : "disabled",
+				items: [],
+			});
+		}
+
+		// CS GR++ iCal
+		const uid = decodeLegacyId(st.uidn_arr);
+		if (st.cs_cal_enabled && uid && st.cs_cal_pass) {
+			tasks.push(
+				(async () => {
+					try {
+						const url = `https://grades.cs.technion.ac.il/cal/${uid}/${encodeURIComponent(st.cs_cal_pass)}`;
+						const res = await fetchWithTimeout(url);
+						if (!res.ok) return {sys: "cs", ok: false, error: `http_${res.status}`, items: []};
+						const raw = await res.text();
+						const parsed = parseCsIcal(raw, {
+							finishedIds: st.cs_cal_finished ?? [],
+							pinnedIds: st.pinned_assignments ?? [],
+							courses: courseLookup,
+						});
+						if (!parsed.ok) return {sys: "cs", ok: false, error: parsed.error, items: []};
+						return {
+							sys: "cs",
+							ok: true,
+							error: null,
+							items: enrichCourseNames(parsed.assignments.map(cloudToHW), courseLookup),
+						};
+					} catch {
+						return {sys: "cs", ok: false, error: "network", items: []};
+					}
+				})()
+			);
+		} else {
+			sources.push({
+				sys: "cs",
+				ok: false,
+				error: st.cs_cal_enabled ? "unconfigured" : "disabled",
+				items: [],
+			});
+		}
+
+		if (tasks.length > 0) {
+			sources.push(...(await Promise.all(tasks)));
+		}
+	}
+
+	const merged = sources.flatMap((s) => s.items);
+	merged.sort((a, b) => {
+		if (a.pinned !== b.pinned) return a.pinned ? -1 : 1;
+		if (a.done !== b.done) return a.done ? 1 : -1;
+		if (a.timestamp && b.timestamp) return a.timestamp - b.timestamp;
+		if (a.timestamp) return -1;
+		if (b.timestamp) return 1;
+		return a.name.localeCompare(b.name, "he");
+	});
+
+	return {assignments: merged, sources};
+}
+
+export async function toggleAssignmentDone(item: HWAssignment): Promise<boolean> {
+	const nextDone = !item.done;
+	if (item.sys === "moodle") {
+		const {moodle_cal_finished} = await getStorage(["moodle_cal_finished"]);
+		const set = new Set<number>(moodle_cal_finished ?? []);
+		if (nextDone) set.add(item.eventID);
+		else set.delete(item.eventID);
+		await setStorage({moodle_cal_finished: Array.from(set)}, "toggleMoodleDone");
+	} else if (item.sys === "cs") {
+		const {cs_cal_finished} = await getStorage(["cs_cal_finished"]);
+		const set = new Set<number>(cs_cal_finished ?? []);
+		if (nextDone) set.add(item.eventID);
+		else set.delete(item.eventID);
+		await setStorage({cs_cal_finished: Array.from(set)}, "toggleCsDone");
+	} else if (item.sys === "webwork") {
+		const {webwork_cal_events} = await getStorage(["webwork_cal_events"]);
+		const key = String(item.eventID);
+		const existing = webwork_cal_events[key];
+		if (existing) {
+			await setStorage(
+				{webwork_cal_events: {...webwork_cal_events, [key]: {...existing, done: nextDone}}},
+				"toggleWebworkDone"
+			);
+		}
+	} else if (item.sys === "ua") {
+		const {user_agenda} = await getStorage(["user_agenda"]);
+		const key = String(item.eventID);
+		const existing = user_agenda[key];
+		if (existing) {
+			await setStorage({user_agenda: {...user_agenda, [key]: {...existing, done: nextDone}}}, "toggleUaDone");
+		}
+	}
+	return nextDone;
+}
+
+export async function toggleAssignmentPin(item: HWAssignment): Promise<boolean> {
+	const nextPinned = !item.pinned;
+	const {pinned_assignments, user_agenda} = await getStorage(["pinned_assignments", "user_agenda"]);
+	const pins = new Set<number>(pinned_assignments ?? []);
+	if (nextPinned) pins.add(item.eventID);
+	else pins.delete(item.eventID);
+
+	const patch: Partial<StorageData> = {pinned_assignments: Array.from(pins)};
+	if (item.sys === "ua") {
+		const key = String(item.eventID);
+		if (user_agenda[key]) {
+			patch.user_agenda = {...user_agenda, [key]: {...user_agenda[key], pinned: nextPinned}};
+		}
+	}
+	await setStorage(patch, "togglePin");
+	return nextPinned;
+}
+
+export async function savePersonalAssignment(input: {
+	eventID?: number;
+	name: string;
+	description: string;
+	timestamp: number;
+}): Promise<void> {
+	const {user_agenda} = await getStorage(["user_agenda"]);
+	const id = input.eventID ?? Date.now();
+	const existing = user_agenda[String(id)];
+	const entry: HWAssignment = {
+		eventID: id,
+		name: input.name.trim(),
+		description: input.description.trim(),
+		sys: "ua",
+		done: existing?.done ?? false,
+		pinned: existing?.pinned ?? false,
+		timestamp: input.timestamp,
+		finalDate:
+			input.timestamp > 0
+				? new Date(input.timestamp).toLocaleDateString("he-IL", {dateStyle: "short"})
+				: undefined,
+	};
+	await setStorage({user_agenda: {...user_agenda, [String(id)]: entry}}, "savePersonalAssignment");
+}
+
+export async function deletePersonalAssignment(eventID: number): Promise<void> {
+	const {user_agenda, pinned_assignments} = await getStorage(["user_agenda", "pinned_assignments"]);
+	const nextAgenda = {...user_agenda};
+	delete nextAgenda[String(eventID)];
+	const nextPins = (pinned_assignments ?? []).filter((id) => id !== eventID);
+	await setStorage({user_agenda: nextAgenda, pinned_assignments: nextPins}, "deletePersonalAssignment");
+}
+
+export function getSystemLabel(sys: HWSystem): string {
+	switch (sys) {
+		case "moodle":
+			return "מודל";
+		case "cs":
+			return 'מדמ"ח';
+		case "webwork":
+			return "WeBWorK";
+		case "ua":
+			return "אישי";
+	}
+}

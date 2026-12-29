@@ -1430,7 +1430,7 @@ function stopQrScanner() {
 async function handleDecodedQrText(rawText) {
 	const token = extractTokenFromQr(rawText);
 	if (!token) {
-		setQrStatus("קוד ה־QR אינו מכיל טוקן תקין של Technion++", true);
+		setQrStatus("קוד ה־QR אינו מכיל טוקן תקין של TechniOne", true);
 		return false;
 	}
 	stopQrScanner();
@@ -2645,7 +2645,7 @@ function bindEvents() {
 	window.addEventListener("appinstalled", () => {
 		state.deferredInstallPrompt = null;
 		if (state.view === "status") renderCurrentView();
-		showToast("Technion++ Cloud הותקנה בהצלחה");
+		showToast("TechniOne Cloud הותקנה בהצלחה");
 	});
 }
 

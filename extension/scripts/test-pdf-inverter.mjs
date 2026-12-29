@@ -204,7 +204,7 @@ import {buildPdfFromPages} from "../src/js/pdf_writer.ts";
 
 	const meta = await doc.getMetadata();
 	assert.equal(meta.info.Title, "בדיקה (PDF) — A4");
-	assert.equal(meta.info.Producer, "Technion++ PDF Inverter");
+	assert.equal(meta.info.Producer, "TechniOne PDF Inverter");
 
 	await loadingTask.destroy();
 }

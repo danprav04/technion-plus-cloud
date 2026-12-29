@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
+  <defs>
+    <linearGradient id="bg-grad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#080C18"/>
+      <stop offset="50%" stop-color="#19285E"/>
+      <stop offset="100%" stop-color="#5E6AD2"/>
+    </linearGradient>
+    <radialGradient id="top-glow" cx="28%" cy="18%" r="68%">
+      <stop offset="0%" stop-color="#A5B4FC" stop-opacity="0.34"/>
+      <stop offset="55%" stop-color="#5E6AD2" stop-opacity="0.08"/>
+      <stop offset="100%" stop-color="#080C18" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="border-highlight" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.28"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0.05"/>
+    </linearGradient>
+  </defs>
+
+  <rect x="16" y="16" width="480" height="480" rx="112" fill="url(#bg-grad)"/>
+  <rect x="16" y="16" width="480" height="480" rx="112" fill="url(#top-glow)"/>
+  <rect x="18" y="18" width="476" height="476" rx="110" fill="none" stroke="url(#border-highlight)" stroke-width="4"/>
+
+  <!-- Geometric white "T1" mark -->
+  <g fill="#FFFFFF">
+    <!-- T -->
+    <rect x="104" y="146" width="166" height="46" rx="14"/>
+    <rect x="164" y="146" width="46" height="220" rx="14"/>
+    <!-- 1 -->
+    <path d="M350 146h22c7.732 0 14 6.268 14 14v206c0 7.732-6.268 14-14 14h-18c-7.732 0-14-6.268-14-14V206.5l-25.5 18.2c-6.3 4.5-15.05 3.04-19.55-3.26l-6.4-8.95c-4.5-6.3-3.04-15.05 3.26-19.55l53.8-38.42A24 24 0 0 1 350 146Z" transform="translate(-8 -14)"/>
+  </g>
+</svg>

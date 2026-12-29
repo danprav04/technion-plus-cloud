@@ -83,7 +83,7 @@ async function saveSyncStatusSafe(status: GradesSyncStatus): Promise<void> {
 	try {
 		await chrome.storage.local.set({grades_sync_last: status});
 	} catch (err) {
-		console.error("TPP: failed saving grades_sync_last —", err);
+		console.error("TechniOne: failed saving grades_sync_last —", err);
 	}
 }
 
@@ -146,7 +146,7 @@ async function attemptBackgroundGradesLogin(): Promise<{ok: true} | {ok: false; 
 
 		return {ok: false, error: "login_timeout"};
 	} catch (err) {
-		console.error("TPP: background grades login tab failed —", err);
+		console.error("TechniOne: background grades login tab failed —", err);
 		return {ok: false, error: "login_timeout"};
 	} finally {
 		if (tabId !== undefined) {
@@ -313,7 +313,7 @@ export async function TE_fetchSapCatalogForCourses(
 				}
 			}
 		} catch (err) {
-			console.error(`TPP: SAP catalog lookup failed for ${key} —`, err);
+			console.error(`TechniOne: SAP catalog lookup failed for ${key} —`, err);
 		}
 	});
 
@@ -324,7 +324,7 @@ export async function TE_fetchSapCatalogForCourses(
 		try {
 			await chrome.storage.local.set(updates);
 		} catch (err) {
-			console.error("TPP: failed saving SAP catalog cache —", err);
+			console.error("TechniOne: failed saving SAP catalog cache —", err);
 		}
 	}
 
@@ -367,7 +367,7 @@ async function runGradesSync(options: {allowLoginTab?: boolean; reason?: string}
 	try {
 		indexData = await fetchGradesIndex();
 	} catch (err) {
-		console.error("TPP: failed fetching grades index —", err);
+		console.error("TechniOne: failed fetching grades index —", err);
 		return makeFailure(classifyFetchError(err));
 	}
 
@@ -382,7 +382,7 @@ async function runGradesSync(options: {allowLoginTab?: boolean; reason?: string}
 		try {
 			indexData = await fetchGradesIndex();
 		} catch (err) {
-			console.error("TPP: failed re-fetching grades index after login —", err);
+			console.error("TechniOne: failed re-fetching grades index after login —", err);
 			return makeFailure(classifyFetchError(err));
 		}
 		if (!indexData.loggedIn) {
@@ -425,7 +425,7 @@ async function runGradesSync(options: {allowLoginTab?: boolean; reason?: string}
 			} catch (err) {
 				fetchFailures++;
 				if (!firstFetchError) firstFetchError = classifyFetchError(err);
-				console.error(`TPP: failed fetching grades content for cID=${course.cID} —`, err);
+				console.error(`TechniOne: failed fetching grades content for cID=${course.cID} —`, err);
 				return null;
 			}
 		}
@@ -510,7 +510,7 @@ async function runGradesSync(options: {allowLoginTab?: boolean; reason?: string}
 		try {
 			await chrome.storage.local.set({grades_points_cache: pointsCache});
 		} catch (err) {
-			console.error("TPP: failed updating grades_points_cache from recent points —", err);
+			console.error("TechniOne: failed updating grades_points_cache from recent points —", err);
 		}
 	}
 

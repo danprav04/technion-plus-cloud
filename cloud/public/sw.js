@@ -1,4 +1,4 @@
-const CACHE_VERSION = "tpp-cloud-v13";
+const CACHE_VERSION = "tpp-cloud-v14";
 const STATIC_CACHE = `${CACHE_VERSION}-static`;
 const API_CACHE = `${CACHE_VERSION}-api`;
 const DASHBOARD_CACHE_KEY = "/api/dashboard";
@@ -159,7 +159,7 @@ self.addEventListener("fetch", (event) => {
 
 self.addEventListener("push", (event) => {
 	let payload = {
-		title: "Technion++ Cloud",
+		title: "TechniOne Cloud",
 		body: "",
 		tag: "tpp-notification",
 		url: "/",
@@ -186,7 +186,7 @@ self.addEventListener("push", (event) => {
 				)?.catch?.(() => {})
 			: Promise.resolve();
 
-	const notifyPromise = self.registration.showNotification(payload.title || "Technion++ Cloud", {
+	const notifyPromise = self.registration.showNotification(payload.title || "TechniOne Cloud", {
 		body: payload.body || "",
 		icon: "/icons/icon-192.png",
 		badge: "/icons/favicon-32.png",

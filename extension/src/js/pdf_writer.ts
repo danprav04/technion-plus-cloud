@@ -96,7 +96,7 @@ export function buildPdfFromPages(pages: PdfImagePage[], options: PdfBuildOption
 
 	// 3: Document Info
 	const title = options.title ?? "Light Mode A4 PDF";
-	const producer = options.producer ?? "Technion++ PDF Inverter";
+	const producer = options.producer ?? "TechniOne PDF Inverter";
 	const createdAt = formatPdfDate(options.createdAt ?? new Date());
 	writeObjectHeader(3);
 	pushAscii(
