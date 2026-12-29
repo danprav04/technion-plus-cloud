@@ -94,9 +94,16 @@ export const STORAGE_DEFAULTS: StorageData = {
 	cloud_sync_last: null,
 	cloud_sync_lock: 0,
 	cloud_autonomous_moodle: false,
+	cloud_assignments_cache: [],
 };
 
-export const TRANSIENT_BACKUP_KEYS = new Set(["dl_queue", "dl_current", "bus_alerts", "cloud_sync_lock"]);
+export const TRANSIENT_BACKUP_KEYS = new Set([
+	"dl_queue",
+	"dl_current",
+	"bus_alerts",
+	"cloud_sync_lock",
+	"cloud_assignments_cache",
+]);
 const UNSAFE_OBJECT_KEYS = new Set(["__proto__", "constructor", "prototype"]);
 
 export async function getStorage<K extends keyof StorageData>(keys: K[]): Promise<Pick<StorageData, K>> {

@@ -7,6 +7,7 @@ export type RuntimeMessage =
 	| {mess_t: "TE_moodle_custom_colour"; colour: string; source: number}
 	| {mess_t: "TE_moodle_darkMode"}
 	| {mess_t: "TE_cloud_sync_now"}
+	| {mess_t: "TE_cloud_pull_now"}
 	| {mess_t: "TE_cloud_sync_test"; url: string; token: string}
 	| {mess_t: "TE_grades_sync_now"; allowLoginTab?: boolean; reason?: string}
 	| {mess_t: "TE_update_info_now"}

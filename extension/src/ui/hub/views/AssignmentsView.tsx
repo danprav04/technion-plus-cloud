@@ -23,7 +23,7 @@ export function AssignmentsView({
 	onOpenCountChange: (count: number) => void;
 	notify: (text: string, kind?: ToastMessage["kind"]) => void;
 }) {
-	const [st] = useStorage(["filter_toggles"]);
+	const [st] = useStorage(["filter_toggles", "cloud_sync_enabled", "cloud_assignments_cache"]);
 	const [tab, setTab] = useState<ViewTab>("open");
 	const [items, setItems] = useState<HWAssignment[]>([]);
 	const [loading, setLoading] = useState(true);
@@ -59,7 +59,14 @@ export function AssignmentsView({
 
 	useEffect(() => {
 		void refresh(false);
-	}, [refresh, st.filter_toggles]);
+	}, [refresh, st.filter_toggles, st.cloud_assignments_cache]);
+
+	useEffect(() => {
+		if (!st.cloud_sync_enabled) return;
+		void sendBgMessage<CloudSyncStatus>({mess_t: "TE_cloud_pull_now"}).then((res) => {
+			if (res?.ok) void refresh(false);
+		});
+	}, [st.cloud_sync_enabled, refresh]);
 
 	const courses = useMemo(() => {
 		const set = new Set<string>();

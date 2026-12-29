@@ -73,6 +73,7 @@ export async function loadAllAssignments(options: {includeExternalFeeds?: boolea
 		"grades",
 		"enable_login",
 		"quick_login",
+		"cloud_assignments_cache",
 	]);
 
 	const sapNames: Record<string, string> = {};
@@ -182,7 +183,35 @@ export async function loadAllAssignments(options: {includeExternalFeeds?: boolea
 		}
 	}
 
-	const merged = sources.flatMap((s) => s.items);
+	// Merge cached cloud assignments so the popup & Hub always show data synced from TechniOne Cloud
+	// (including overdue/pinned items or feeds fetched autonomously by the Worker).
+	// Overlay local done/pinned flags so offline or pending toggles never flicker back.
+	const moodleDoneSet = new Set<number>(st.moodle_cal_finished ?? []);
+	const csDoneSet = new Set<number>(st.cs_cal_finished ?? []);
+	const pinnedSet = new Set<number>(st.pinned_assignments ?? []);
+	const byUid = new Map<string, HWAssignment>();
+	for (const cached of st.cloud_assignments_cache ?? []) {
+		if (!cached?.uid) continue;
+		const mapped = cloudToHW(cached);
+		const localDone =
+			mapped.sys === "moodle"
+				? moodleDoneSet.has(mapped.eventID)
+				: mapped.sys === "cs"
+					? csDoneSet.has(mapped.eventID)
+					: false;
+		byUid.set(cached.uid, {
+			...mapped,
+			done: mapped.done || localDone,
+			pinned: mapped.pinned || pinnedSet.has(mapped.eventID),
+		});
+	}
+	for (const src of sources) {
+		for (const item of src.items) {
+			byUid.set(`${item.sys}:${item.eventID}`, item);
+		}
+	}
+
+	const merged = Array.from(byUid.values());
 	merged.sort((a, b) => {
 		if (a.pinned !== b.pinned) return a.pinned ? -1 : 1;
 		if (a.done !== b.done) return a.done ? 1 : -1;

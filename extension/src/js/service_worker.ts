@@ -1,4 +1,4 @@
-import {TE_cloudSync, TE_scheduleCloudSync, TE_testCloudConnection} from "./cloud_sync.js";
+import {TE_cloudSync, TE_pullFromCloud, TE_scheduleCloudSync, TE_testCloudConnection} from "./cloud_sync.js";
 import {TE_syncGrades} from "./grades_sync.js";
 import {setStorage} from "./core/storage.js";
 import {generateCalculatorCourseId} from "./grades_parser.js";
@@ -51,6 +51,22 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
 						ok: false,
 						error: err instanceof Error ? err.message : "unknown_error",
 						reason: "manual",
+						counts: null,
+						sources: null,
+					} satisfies CloudSyncStatus);
+				});
+			return true;
+
+		case "TE_cloud_pull_now":
+			TE_pullFromCloud()
+				.then(sendResponse)
+				.catch((err) => {
+					console.error("TechniOne: cloud pull failed", err);
+					sendResponse({
+						at: Date.now(),
+						ok: false,
+						error: err instanceof Error ? err.message : "unknown_error",
+						reason: "pull",
 						counts: null,
 						sources: null,
 					} satisfies CloudSyncStatus);

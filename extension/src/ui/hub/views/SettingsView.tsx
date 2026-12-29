@@ -482,6 +482,16 @@ function CloudTab({notify}: {notify: (text: string, kind?: ToastMessage["kind"])
 		const cleanToken = token.trim();
 		setUrl(cleanUrl);
 		await setStorage({cloud_sync_url: cleanUrl, cloud_sync_token: cleanToken}, "cloudConfig");
+		if (st.cloud_sync_enabled && cleanUrl && cleanToken) {
+			const res = await sendBgMessage<CloudSyncStatus>({mess_t: "TE_cloud_pull_now"});
+			notify(
+				res?.ok
+					? `נשמר וסונכרן מהענן (${res.counts?.assignments ?? 0} מטלות, ${res.counts?.grades ?? 0} ציונים)`
+					: "הגדרות הענן נשמרו",
+				"ok"
+			);
+			return;
+		}
 		notify("הגדרות הענן נשמרו", "ok");
 	};
 

@@ -1,7 +1,9 @@
-import {useEffect, useMemo, useState} from "preact/hooks";
+import {useCallback, useEffect, useMemo, useState} from "preact/hooks";
+import {normalizeCloudSyncUrl} from "../../js/cloud_sync.js";
 import {getSystemLabel, loadAllAssignments, toggleAssignmentDone} from "../../js/core/assignments.js";
 import {openHub} from "../../js/core/hub_nav.js";
 import {QUICK_JUMP_LINKS} from "../../js/core/links.js";
+import {sendBgMessage} from "../../js/core/messages.js";
 import {setStorage, useStorage} from "../../js/core/storage.js";
 import {formatDueCountdown, formatRelativeTime, resetBadge} from "../../js/utils.js";
 import {BrandMark} from "../components/BrandMark";
@@ -15,7 +17,10 @@ const POPUP_KEYS: (keyof StorageData)[] = [
 	"custom_name",
 	"custom_link",
 	"cloud_sync_enabled",
+	"cloud_sync_url",
+	"cloud_sync_token",
 	"cloud_sync_last",
+	"cloud_assignments_cache",
 	"dl_current",
 ];
 
@@ -23,6 +28,7 @@ export function PopupApp() {
 	const [st, ready] = useStorage(POPUP_KEYS);
 	const [assignments, setAssignments] = useState<HWAssignment[]>([]);
 	const [loadingTasks, setLoadingTasks] = useState(true);
+	const [syncing, setSyncing] = useState(false);
 	const [busError, setBusError] = useState(false);
 
 	useEffect(() => {
@@ -33,11 +39,16 @@ export function PopupApp() {
 		})();
 	}, []);
 
+	const refreshAssignments = useCallback(async (includeFeeds = true) => {
+		const res = await loadAllAssignments({includeExternalFeeds: includeFeeds});
+		setAssignments(res.assignments);
+		setLoadingTasks(false);
+	}, []);
+
 	useEffect(() => {
 		let cancelled = false;
 		setLoadingTasks(true);
 		void (async () => {
-			// Load instant local assignments first, then enrich with live Moodle/CS feeds.
 			const local = await loadAllAssignments({includeExternalFeeds: false});
 			if (!cancelled) setAssignments(local.assignments);
 			const full = await loadAllAssignments({includeExternalFeeds: true});
@@ -49,7 +60,28 @@ export function PopupApp() {
 		return () => {
 			cancelled = true;
 		};
-	}, []);
+	}, [st.cloud_assignments_cache]);
+
+	// Automatically pull fresh state from TechniOne Cloud whenever the popup opens.
+	useEffect(() => {
+		if (!ready || !st.cloud_sync_enabled || !st.cloud_sync_url || !st.cloud_sync_token) return;
+		void sendBgMessage<CloudSyncStatus>({mess_t: "TE_cloud_pull_now"}).then((res) => {
+			if (res?.ok) void refreshAssignments(false);
+		});
+	}, [ready, st.cloud_sync_enabled, st.cloud_sync_url, st.cloud_sync_token, refreshAssignments]);
+
+	const cloudWebUrl = useMemo(() => {
+		const norm = normalizeCloudSyncUrl(st.cloud_sync_url);
+		return norm.ok ? norm.url : null;
+	}, [st.cloud_sync_url]);
+
+	const cloudStatus = useMemo(() => {
+		if (!st.cloud_sync_enabled) return {dot: "dot-warn", label: "כבוי"};
+		const last = st.cloud_sync_last;
+		if (!last) return {dot: "dot-warn", label: "ממתין"};
+		if (last.ok) return {dot: "dot-ok", label: formatRelativeTime(last.at)};
+		return {dot: "dot-err", label: "שגיאה"};
+	}, [st.cloud_sync_enabled, st.cloud_sync_last]);
 
 	const topUpcoming = useMemo(() => assignments.filter((a) => !a.done).slice(0, 4), [assignments]);
 
@@ -66,19 +98,22 @@ export function PopupApp() {
 		return list;
 	}, [st.custom_name, st.custom_link]);
 
-	const cloudStatus = useMemo(() => {
-		if (!st.cloud_sync_enabled) return null;
-		const last = st.cloud_sync_last;
-		if (!last) return {dot: "dot-warn", label: "ממתין"};
-		if (last.ok) return {dot: "dot-ok", label: formatRelativeTime(last.at).replace("לפני ", "")};
-		return {dot: "dot-err", label: "שגיאה"};
-	}, [st.cloud_sync_enabled, st.cloud_sync_last]);
-
 	const handleToggleDone = async (item: HWAssignment) => {
 		setAssignments((prev) =>
 			prev.map((row) => (row.sys === item.sys && row.eventID === item.eventID ? {...row, done: !row.done} : row))
 		);
 		await toggleAssignmentDone(item);
+	};
+
+	const handleSyncNow = async () => {
+		if (syncing) return;
+		setSyncing(true);
+		try {
+			await sendBgMessage<CloudSyncStatus>({mess_t: "TE_cloud_sync_now"});
+			await refreshAssignments(true);
+		} finally {
+			setSyncing(false);
+		}
 	};
 
 	const openExternal = (url: string | null | undefined) => {
@@ -91,15 +126,43 @@ export function PopupApp() {
 			<header class="popup-header">
 				<BrandMark size={24} />
 				<div class="popup-header-actions">
-					{cloudStatus && (
+					{cloudWebUrl ? (
+						<a
+							class="cloud-pill"
+							href={cloudWebUrl}
+							target="_blank"
+							rel="noopener noreferrer"
+							title={`פתח את TechniOne Cloud (${cloudWebUrl})`}
+						>
+							<span class={`dot ${cloudStatus.dot}`} />
+							<span>Web</span>
+							<Icon name="external" size={11} />
+						</a>
+					) : (
 						<button
 							type="button"
 							class="cloud-pill"
 							onClick={() => void openHub("/settings/cloud")}
-							title="הגדרות TechniOne Cloud"
+							title="חבר את TechniOne Cloud"
 						>
-							<span class={`dot ${cloudStatus.dot}`} />
-							<span>{cloudStatus.label}</span>
+							<Icon name="cloud" size={12} />
+							<span>חבר ענן</span>
+						</button>
+					)}
+					{st.cloud_sync_enabled && cloudWebUrl && (
+						<button
+							type="button"
+							class="icon-btn"
+							disabled={syncing}
+							onClick={() => void handleSyncNow()}
+							aria-label="סנכרן דו-כיווני עכשיו"
+							title="סנכרן דו-כיווני עכשיו"
+						>
+							{syncing ? (
+								<span class="spinner" style={{width: 13, height: 13}} />
+							) : (
+								<Icon name="refresh" size={15} />
+							)}
 						</button>
 					)}
 					<button
@@ -121,7 +184,7 @@ export function PopupApp() {
 					</div>
 				)}
 
-				{ready && !st.enable_login && (
+				{ready && !st.enable_login && !st.cloud_sync_enabled && (
 					<div class="banner banner-warn">
 						<span>טרם הוגדרו פרטי התחברות</span>
 						<button type="button" class="btn btn-xs" onClick={() => void openHub("/settings/account")}>
@@ -231,7 +294,7 @@ export function PopupApp() {
 							</span>
 							<span class="tool-tile-text">
 								<span class="tool-tile-title">המרחב שלי</span>
-								<span class="tool-tile-sub">כל המטלות במקום אחד</span>
+								<span class="tool-tile-sub">מטלות וסינון</span>
 							</span>
 						</button>
 						<button type="button" class="tool-tile" onClick={() => void openHub("/gpa")}>
@@ -249,7 +312,7 @@ export function PopupApp() {
 							</span>
 							<span class="tool-tile-text">
 								<span class="tool-tile-title">PDF כהה←בהיר</span>
-								<span class="tool-tile-sub">המרה להדפסה (A4)</span>
+								<span class="tool-tile-sub">המרה ל־A4</span>
 							</span>
 						</button>
 						<button
@@ -263,13 +326,31 @@ export function PopupApp() {
 							<span class="tool-tile-text">
 								<span class="tool-tile-title">{st.dl_current ? "הורדה פעילה" : "קמפוס ועוד"}</span>
 								<span class="tool-tile-sub">
-									{st.dl_current ? "צפה בתור ההורדות" : "אוטובוסים, קישורים, כלים"}
+									{st.dl_current ? "תור ההורדות" : "אוטובוסים וקישורים"}
 								</span>
 							</span>
 						</button>
 					</div>
 				</section>
 			</div>
+
+			<footer class="popup-footer">
+				<span style={{display: "inline-flex", alignItems: "center", gap: "5px"}}>
+					<span class={`dot ${cloudStatus.dot}`} />
+					<span>ענן: {cloudStatus.label}</span>
+				</span>
+				{cloudWebUrl ? (
+					<a class="popup-footer-link" href={cloudWebUrl} target="_blank" rel="noopener noreferrer">
+						<span>TechniOne Cloud</span>
+						<Icon name="external" size={11} />
+					</a>
+				) : (
+					<button type="button" class="popup-footer-link" onClick={() => void openHub("/settings/cloud")}>
+						<span>הגדרת סנכרון</span>
+						<Icon name="arrowLeft" size={11} />
+					</button>
+				)}
+			</footer>
 			<div class="popup-footer-bar" />
 		</div>
 	);

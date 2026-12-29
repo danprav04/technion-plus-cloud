@@ -97,6 +97,7 @@ type StorageData = {
 	cloud_sync_last: CloudSyncStatus | null;
 	cloud_sync_lock: number;
 	cloud_autonomous_moodle: boolean;
+	cloud_assignments_cache: CloudAssignment[];
 };
 
 type MoodleFilterToggles = {

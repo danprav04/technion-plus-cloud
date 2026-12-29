@@ -1,4 +1,5 @@
 import {useCallback, useEffect, useState} from "preact/hooks";
+import {normalizeCloudSyncUrl} from "../../js/cloud_sync.js";
 import {setStorage, useStorage} from "../../js/core/storage.js";
 import {formatRelativeTime} from "../../js/utils.js";
 import {BrandMark} from "../components/BrandMark";
@@ -38,7 +39,11 @@ export function HubApp() {
 	const [route, setRoute] = useState<ParsedRoute>(parseHashRoute);
 	const [toasts, setToasts] = useState<ToastMessage[]>([]);
 	const [openCount, setOpenCount] = useState<number>(0);
-	const [st] = useStorage(["theme", "cloud_sync_enabled", "cloud_sync_last"]);
+	const [st] = useStorage(["theme", "cloud_sync_enabled", "cloud_sync_url", "cloud_sync_last"]);
+	const cloudUrl = (() => {
+		const norm = normalizeCloudSyncUrl(st.cloud_sync_url);
+		return norm.ok ? norm.url : null;
+	})();
 
 	const navigate = useCallback((section: HubSection, sub = "") => {
 		const path = sub ? `#/${section}/${sub}` : `#/${section}`;
@@ -123,6 +128,18 @@ export function HubApp() {
 						</span>
 						<Icon name="cloud" size={14} />
 					</button>
+					{cloudUrl && (
+						<a
+							class="btn btn-sm"
+							href={cloudUrl}
+							target="_blank"
+							rel="noopener noreferrer"
+							style={{width: "100%", justifyContent: "space-between"}}
+						>
+							<span>פתח את TechniOne Web</span>
+							<Icon name="external" size={13} />
+						</a>
+					)}
 				</div>
 			</aside>
 

@@ -596,6 +596,248 @@ async function gatherCloudPayload(): Promise<{
 	return result;
 }
 
+async function pullDashboardSnapshot(
+	baseUrl: string,
+	token: string
+): Promise<{
+	ok: boolean;
+	error: string | null;
+	assignments: CloudAssignment[];
+	gradesCount: number;
+	coursesCount: number;
+	pulledAt: number;
+}> {
+	const res = await fetchWithTimeout(
+		`${baseUrl}/api/dashboard`,
+		{
+			method: "GET",
+			headers: {Authorization: `Bearer ${token}`},
+		},
+		FETCH_TIMEOUT_MS
+	);
+	if (res.status === 401) {
+		return {
+			ok: false,
+			error: "unauthorized",
+			assignments: [],
+			gradesCount: 0,
+			coursesCount: 0,
+			pulledAt: Date.now(),
+		};
+	}
+	if (!res.ok) {
+		return {
+			ok: false,
+			error: `http_${res.status}`,
+			assignments: [],
+			gradesCount: 0,
+			coursesCount: 0,
+			pulledAt: Date.now(),
+		};
+	}
+
+	const dash = (await res.json()) as {
+		ok?: boolean;
+		serverTime?: number;
+		assignments?: CloudAssignment[];
+		courses?: {num?: string; name?: string}[];
+		grades?: CalculatorCourse[];
+	};
+	if (!dash?.ok) {
+		return {
+			ok: false,
+			error: "invalid_dashboard_response",
+			assignments: [],
+			gradesCount: 0,
+			coursesCount: 0,
+			pulledAt: Date.now(),
+		};
+	}
+
+	const cloudAssignments = Array.isArray(dash.assignments) ? dash.assignments : [];
+	const cloudCourses = Array.isArray(dash.courses) ? dash.courses : [];
+	const cloudGrades = Array.isArray(dash.grades) ? dash.grades : [];
+
+	suppressStorageUntil = Date.now() + 10_000;
+	try {
+		const local = (await chrome.storage.local.get({
+			grades: [],
+			moodle_cal_courses: {},
+			moodle_cal_finished: [],
+			cs_cal_finished: [],
+			webwork_cal_events: {},
+			user_agenda: {},
+			pinned_assignments: [],
+		})) as Pick<
+			StorageData,
+			| "grades"
+			| "moodle_cal_courses"
+			| "moodle_cal_finished"
+			| "cs_cal_finished"
+			| "webwork_cal_events"
+			| "user_agenda"
+			| "pinned_assignments"
+		>;
+
+		const patch: Partial<StorageData> = {cloud_assignments_cache: cloudAssignments};
+
+		// Merge cloud courses into moodle_cal_courses (fill missing or numeric-only names).
+		const nextCourses: Record<string, string> = {...(local.moodle_cal_courses ?? {})};
+		let coursesChanged = false;
+		for (const c of cloudCourses) {
+			const num = typeof c?.num === "string" ? c.num.trim() : "";
+			const name = typeof c?.name === "string" ? c.name.trim() : "";
+			if (!num || !name || isNumericCourseName(name)) continue;
+			if (!nextCourses[num] || isNumericCourseName(nextCourses[num])) {
+				nextCourses[num] = name;
+				coursesChanged = true;
+			}
+		}
+		if (coursesChanged) patch.moodle_cal_courses = nextCourses;
+
+		// Bootstrap or merge grades from cloud (never drop existing local grades).
+		const localGrades = Array.isArray(local.grades) ? local.grades : [];
+		if (cloudGrades.length > 0) {
+			if (localGrades.length === 0) {
+				patch.grades = cloudGrades;
+			} else {
+				const existingIds = new Set(localGrades.map((g) => g.id));
+				const missingFromLocal = cloudGrades.filter((g) => g?.id && !existingIds.has(g.id));
+				if (missingFromLocal.length > 0) {
+					patch.grades = [...localGrades, ...missingFromLocal];
+				}
+			}
+		}
+
+		// Merge personal tasks (ua:*), done, and pinned flags from cloud assignments.
+		const moodleFinished = new Set<number>(local.moodle_cal_finished ?? []);
+		const csFinished = new Set<number>(local.cs_cal_finished ?? []);
+		const pinned = new Set<number>(local.pinned_assignments ?? []);
+		const webworkEvents: Record<string, WebWorkAssignment> = {...(local.webwork_cal_events ?? {})};
+		const userAgenda: Record<string, HWAssignment> = {...(local.user_agenda ?? {})};
+		let moodleChanged = false;
+		let csChanged = false;
+		let wwChanged = false;
+		let uaChanged = false;
+		let pinChanged = false;
+
+		for (const item of cloudAssignments) {
+			if (!item || typeof item.eventId !== "number" || Number.isNaN(item.eventId)) continue;
+			const idStr = String(item.eventId);
+
+			if (item.sys === "ua" && !Object.hasOwn(userAgenda, idStr)) {
+				const dueAt = typeof item.dueAt === "number" && item.dueAt > 0 ? item.dueAt : 0;
+				userAgenda[idStr] = {
+					eventID: item.eventId,
+					name: item.title ?? "",
+					description: item.description ?? "",
+					course: item.course ?? undefined,
+					courseNum: item.courseNum ?? null,
+					sys: "ua",
+					done: Boolean(item.done),
+					pinned: Boolean(item.pinned),
+					timestamp: dueAt,
+					finalDate:
+						dueAt > 0 ? new Date(dueAt).toLocaleDateString("he-IL", {dateStyle: "short"}) : undefined,
+				};
+				uaChanged = true;
+			}
+
+			if (item.done) {
+				if (item.sys === "moodle" && !moodleFinished.has(item.eventId)) {
+					moodleFinished.add(item.eventId);
+					moodleChanged = true;
+				} else if (item.sys === "cs" && !csFinished.has(item.eventId)) {
+					csFinished.add(item.eventId);
+					csChanged = true;
+				} else if (
+					item.sys === "webwork" &&
+					Object.hasOwn(webworkEvents, idStr) &&
+					!webworkEvents[idStr].done
+				) {
+					webworkEvents[idStr] = {...webworkEvents[idStr], done: true};
+					wwChanged = true;
+				}
+			}
+
+			if (item.pinned && !pinned.has(item.eventId)) {
+				pinned.add(item.eventId);
+				pinChanged = true;
+			}
+		}
+
+		if (moodleChanged) patch.moodle_cal_finished = Array.from(moodleFinished);
+		if (csChanged) patch.cs_cal_finished = Array.from(csFinished);
+		if (wwChanged) patch.webwork_cal_events = webworkEvents;
+		if (uaChanged) patch.user_agenda = userAgenda;
+		if (pinChanged) patch.pinned_assignments = Array.from(pinned);
+
+		await saveStorageSafe(patch, "pull_dashboard");
+	} finally {
+		suppressStorageUntil = Date.now() + SUPPRESS_AFTER_APPLY_MS;
+	}
+
+	return {
+		ok: true,
+		error: null,
+		assignments: cloudAssignments,
+		gradesCount: cloudGrades.length,
+		coursesCount: cloudCourses.length,
+		pulledAt: typeof dash.serverTime === "number" ? dash.serverTime : Date.now(),
+	};
+}
+
+/** Pull existing assignments, courses, personal tasks, done/pinned flags, and grades from TechniOne Cloud. */
+export async function TE_pullFromCloud(): Promise<CloudSyncStatus> {
+	const config = (await chrome.storage.local.get({
+		cloud_sync_enabled: false,
+		cloud_sync_url: "",
+		cloud_sync_token: "",
+		cloud_sync_last: null,
+	})) as Pick<StorageData, "cloud_sync_enabled" | "cloud_sync_url" | "cloud_sync_token" | "cloud_sync_last">;
+
+	if (!config.cloud_sync_enabled) {
+		return {at: Date.now(), ok: false, error: "disabled", reason: "pull", counts: null, sources: null};
+	}
+
+	const norm = normalizeCloudSyncUrl(config.cloud_sync_url);
+	const token = (config.cloud_sync_token ?? "").trim();
+	if (!norm.ok || !token) {
+		return {
+			at: Date.now(),
+			ok: false,
+			error: !norm.ok ? norm.error : "missing_token",
+			reason: "pull",
+			counts: null,
+			sources: null,
+		};
+	}
+
+	try {
+		const pulled = await pullDashboardSnapshot(norm.url, token);
+		if (!pulled.ok) {
+			return {at: pulled.pulledAt, ok: false, error: pulled.error, reason: "pull", counts: null, sources: null};
+		}
+		const status: CloudSyncStatus = {
+			at: pulled.pulledAt,
+			ok: true,
+			error: null,
+			reason: "pull",
+			counts: {
+				assignments: pulled.assignments.length,
+				grades: pulled.gradesCount,
+				courses: pulled.coursesCount,
+			},
+			sources: config.cloud_sync_last?.sources ?? null,
+		};
+		await saveStorageSafe({cloud_sync_last: status}, "pull_ok");
+		return status;
+	} catch (err) {
+		console.error("TechniOne: cloud pull failed —", err);
+		return {at: Date.now(), ok: false, error: classifyError(err), reason: "pull", counts: null, sources: null};
+	}
+}
+
 async function runCloudSync(reason: string, allowRemoteCommands = true): Promise<CloudSyncStatus> {
 	const config = (await chrome.storage.local.get({
 		cloud_sync_enabled: false,
@@ -678,6 +920,17 @@ async function runCloudSync(reason: string, allowRemoteCommands = true): Promise
 	let gatheredSources: CloudSyncSources | null = null;
 
 	try {
+		// Two-way sync: pull existing cloud assignments/courses/grades/ua before pushing local updates.
+		let cloudHadGrades = false;
+		if (allowRemoteCommands) {
+			try {
+				const pulled = await pullDashboardSnapshot(norm.url, token);
+				if (pulled.ok && pulled.gradesCount > 0) cloudHadGrades = true;
+			} catch (err) {
+				console.warn("TechniOne: pre-sync cloud pull failed —", err);
+			}
+		}
+
 		const gathered = await gatherCloudPayload();
 		gatheredSources = gathered.sources;
 
@@ -701,7 +954,8 @@ async function runCloudSync(reason: string, allowRemoteCommands = true): Promise
 			assignments: gathered.assignments,
 			courses: gathered.courses,
 		};
-		if (gathered.grades !== undefined) {
+		// Protect non-empty cloud grades from ever being wiped by an empty local array.
+		if (gathered.grades !== undefined && (gathered.grades.length > 0 || !cloudHadGrades)) {
 			payload.grades = gathered.grades;
 		}
 		if (gathered.feeds !== undefined) {

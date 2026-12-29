@@ -10,7 +10,7 @@
 		"48": "icons/technione/icon-48.png",
 		"128": "icons/technione/icon-128.png"
 	},
-	"version": "5.0.0",
+	"version": "5.0.1",
 	"manifest_version": 3,
 	"minimum_chrome_version": "121",
 	"background": {
