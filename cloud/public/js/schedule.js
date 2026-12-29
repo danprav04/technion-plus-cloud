@@ -1714,7 +1714,7 @@ export function renderScheduleView(state) {
 				}
 			</section>
 
-			${renderExamStudyCard(visibleCourses, state.data?.exams ?? [], colorMap, nowMs)}
+			${renderExamStudyCard(state, visibleCourses, state.data?.exams ?? [], colorMap, nowMs)}
 		</aside>
 	`;
 
@@ -1753,47 +1753,80 @@ export function renderScheduleView(state) {
 	}
 }
 
-function renderExamStudyCard(visibleCourses, exams, colorMap, nowMs) {
+function renderExamStudyCard(state, visibleCourses, exams, colorMap, nowMs) {
 	const {moedA, moedB} = buildExamStudyTimeline(visibleCourses, exams, colorMap, nowMs);
 	if (moedA.length === 0 && moedB.length === 0) return "";
 
-	const renderRow = (label, items) => {
-		if (items.length === 0) return "";
-		return `
-			<div class="sched-study-row">
-				<span class="sched-study-label">${label}</span>
-				<div class="sched-study-chain">
-					${items
-						.map((it) => {
-							const gapText =
-								it.gapFromPrev === null ? "" : it.gapFromPrev >= 0 ? `${it.gapFromPrev}` : `✓`;
-							const gapChip = gapText
-								? `<span class="sched-study-gap tnum" title="${it.isFirst ? "ימים עד המבחן הראשון" : "ימי למידה בין המבחנים"}">${gapText}</span>`
-								: "";
-							const tagInner = `<span class="sched-study-date tnum">${escapeHtml(it.shortDate)}</span>`;
-							const title = `${it.courseName} (${it.courseNum}) • ${formatExamDateShort(it.examDate)}`;
-							return `
-								${gapChip}
-								${
-									it.uid
-										? `<button type="button" class="sched-study-chip sched-c-${it.colorIdx}" data-jump-exam-uid="${escapeHtml(it.uid)}" data-jump-exam-date="${escapeHtml(it.examDate)}" title="${escapeHtml(title)}">${tagInner}</button>`
-										: `<span class="sched-study-chip sched-c-${it.colorIdx}" title="${escapeHtml(title)}">${tagInner}</span>`
-								}
-							`;
-						})
-						.join("")}
-				</div>
-			</div>
-		`;
-	};
+	const activeMoed = state.schedExamMoed === "B" && moedB.length > 0 ? "B" : moedA.length > 0 ? "A" : "B";
+	const items = activeMoed === "B" ? moedB : moedA;
+
+	let seenUpcoming = false;
+	const rowsHtml = items
+		.map((it) => {
+			const diffToday = getExamDaysDiff(it.examDate, nowMs);
+			const isPast = diffToday !== null && diffToday < 0;
+			let connectorHtml = "";
+
+			if (!isPast && seenUpcoming && it.gapFromPrev !== null && it.gapFromPrev >= 0) {
+				const tone = it.gapFromPrev <= 4 ? "is-tight" : it.gapFromPrev <= 7 ? "is-warn" : "";
+				const gapLabel =
+					it.gapFromPrev === 0
+						? "באותו יום"
+						: it.gapFromPrev === 1
+							? "יום למידה 1"
+							: `${it.gapFromPrev} ימי למידה`;
+				connectorHtml = `
+					<div class="sched-study-conn ${tone}">
+						<span class="sched-study-conn-line" aria-hidden="true"></span>
+						<span class="sched-study-conn-pill tnum">${gapLabel}</span>
+					</div>
+				`;
+			}
+			const isFirstUpcoming = !isPast && !seenUpcoming;
+			if (!isPast) seenUpcoming = true;
+
+			const statusLabel = isPast
+				? "עבר"
+				: diffToday === 0
+					? "היום"
+					: diffToday === 1
+						? "מחר"
+						: isFirstUpcoming && diffToday !== null
+							? `בעוד ${diffToday} ימים`
+							: "";
+
+			const inner = `
+				<span class="sched-study-dot" aria-hidden="true"></span>
+				<span class="sched-study-row-date tnum">${escapeHtml(it.shortDate)}</span>
+				<span class="sched-study-row-name" title="${escapeHtml(it.courseName)}">${escapeHtml(it.courseName)}</span>
+				${statusLabel ? `<span class="sched-study-row-meta tnum ${isPast ? "is-past" : isFirstUpcoming ? "is-next" : ""}">${escapeHtml(statusLabel)}</span>` : ""}
+			`;
+
+			const title = `${it.courseName} (${it.courseNum}) • ${formatExamDateShort(it.examDate)}`;
+			const rowEl = it.uid
+				? `<button type="button" class="sched-study-item sched-c-${it.colorIdx} ${isPast ? "is-past" : ""}" data-jump-exam-uid="${escapeHtml(it.uid)}" data-jump-exam-date="${escapeHtml(it.examDate)}" title="${escapeHtml(title)}">${inner}</button>`
+				: `<div class="sched-study-item sched-c-${it.colorIdx} ${isPast ? "is-past" : ""}" title="${escapeHtml(title)}">${inner}</div>`;
+
+			return `${connectorHtml}${rowEl}`;
+		})
+		.join("");
 
 	return `
-		<section class="card-slick sched-study-card">
-			<header class="sched-panel-hdr">
+		<section class="card-slick sched-study-card" aria-label="ימי למידה למבחנים">
+			<header class="sched-study-hdr">
 				<h2 class="sched-panel-title">ימי למידה למבחנים</h2>
+				${
+					moedA.length > 0 && moedB.length > 0
+						? `<div class="sched-sw-filter-group sched-study-tabs" role="tablist" aria-label="בחירת מועד">
+								<button type="button" class="sched-sw-fchip ${activeMoed === "A" ? "active" : ""}" data-sched-exam-moed="A" role="tab" aria-selected="${activeMoed === "A"}">מועד א׳</button>
+								<button type="button" class="sched-sw-fchip ${activeMoed === "B" ? "active" : ""}" data-sched-exam-moed="B" role="tab" aria-selected="${activeMoed === "B"}">מועד ב׳</button>
+							</div>`
+						: ""
+				}
 			</header>
-			${renderRow("מועד א׳", moedA)}
-			${renderRow("מועד ב׳", moedB)}
+			<div class="sched-study-timeline">
+				${rowsHtml}
+			</div>
 		</section>
 	`;
 }

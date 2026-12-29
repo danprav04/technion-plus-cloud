@@ -93,6 +93,7 @@ const state = {
 	schedAltFreeOnly: false,
 	schedAltDayFilter: null,
 	schedMultiMode: false,
+	schedExamMoed: "A",
 	schedDetailCourseNum: null,
 	schedAddModalOpen: false,
 	schedSearchQuery: "",
@@ -1923,6 +1924,12 @@ function bindEvents() {
 					document.querySelector(".sched-switcher-bar")?.scrollIntoView({behavior: "smooth", block: "nearest"});
 				});
 			}
+			return;
+		}
+		const moedBtn = e.target.closest("[data-sched-exam-moed]");
+		if (moedBtn) {
+			state.schedExamMoed = moedBtn.dataset.schedExamMoed === "B" ? "B" : "A";
+			renderScheduleView(state);
 			return;
 		}
 		const multiModeBtn = e.target.closest("[data-sched-multi-mode]");

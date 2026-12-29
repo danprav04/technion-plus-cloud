@@ -1,4 +1,4 @@
-const CACHE_VERSION = "tpp-cloud-v12";
+const CACHE_VERSION = "tpp-cloud-v13";
 const STATIC_CACHE = `${CACHE_VERSION}-static`;
 const API_CACHE = `${CACHE_VERSION}-api`;
 const DASHBOARD_CACHE_KEY = "/api/dashboard";

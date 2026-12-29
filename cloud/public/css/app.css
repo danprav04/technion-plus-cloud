@@ -5779,48 +5779,128 @@ html[dir="rtl"] .switch-input:checked::after {
 	color: var(--text-tertiary);
 }
 
-/* Exam Study Days Strip */
-.sched-study-row {
+/* Exam Study Days Timeline */
+.sched-study-hdr {
 	display: flex;
-	flex-direction: column;
-	gap: 5px;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
 	margin-bottom: 10px;
 }
 
-.sched-study-row:last-child {
-	margin-bottom: 0;
+.sched-study-tabs {
+	flex-shrink: 0;
 }
 
-.sched-study-label {
-	font-size: 11px;
-	font-weight: 600;
-	color: var(--text-secondary);
-}
-
-.sched-study-chain {
+.sched-study-timeline {
 	display: flex;
-	flex-wrap: wrap;
+	flex-direction: column;
+	gap: 2px;
+}
+
+.sched-study-item {
+	width: 100%;
+	display: flex;
 	align-items: center;
-	gap: 4px;
-}
-
-.sched-study-chip {
-	padding: 3px 7px;
-	border-radius: 6px;
-	border: 1px solid var(--sc-border);
-	background: var(--sc-bg);
-	color: var(--sc-text);
+	gap: 8px;
+	padding: 7px 9px;
+	border-radius: 8px;
+	border: 1px solid var(--border-hairline);
+	background: var(--surface-subtle);
+	color: var(--text-primary);
 	font-family: inherit;
-	font-size: 11px;
-	font-weight: 600;
+	font-size: 12px;
+	text-align: start;
 	cursor: pointer;
+	transition: border-color var(--dur-fast) var(--ease-snappy), background-color var(--dur-fast) var(--ease-snappy);
 }
 
-.sched-study-gap {
+button.sched-study-item:hover {
+	border-color: var(--sc-border);
+	background: var(--surface-raised);
+}
+
+div.sched-study-item {
+	cursor: default;
+}
+
+.sched-study-item.is-past {
+	opacity: 0.56;
+}
+
+.sched-study-dot {
+	width: 8px;
+	height: 8px;
+	border-radius: 999px;
+	background: var(--sc);
+	flex-shrink: 0;
+}
+
+.sched-study-row-date {
+	font-size: 12px;
+	font-weight: 600;
+	color: var(--sc-text);
+	flex-shrink: 0;
+	min-width: 38px;
+}
+
+.sched-study-row-name {
+	flex: 1;
+	min-width: 0;
+	font-weight: 500;
+	color: var(--text-primary);
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+.sched-study-row-meta {
+	flex-shrink: 0;
 	font-size: 10.5px;
 	font-weight: 600;
 	color: var(--text-tertiary);
-	padding: 0 2px;
+	white-space: nowrap;
+}
+
+.sched-study-row-meta.is-next {
+	color: var(--accent-text);
+}
+
+.sched-study-conn {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	padding-inline-start: 12px;
+	padding-block: 1px;
+}
+
+.sched-study-conn-line {
+	width: 1px;
+	height: 16px;
+	background: var(--border-hover);
+	flex-shrink: 0;
+}
+
+.sched-study-conn-pill {
+	font-size: 10.5px;
+	font-weight: 500;
+	color: var(--text-tertiary);
+	padding: 1px 6px;
+	border-radius: 999px;
+	background: var(--surface-recessed);
+	border: 1px solid var(--border-hairline);
+}
+
+.sched-study-conn.is-warn .sched-study-conn-pill {
+	color: var(--warn-text);
+	background: var(--warn-soft);
+	border-color: var(--warn-border);
+}
+
+.sched-study-conn.is-tight .sched-study-conn-pill {
+	color: var(--danger-text);
+	background: var(--danger-soft);
+	border-color: var(--danger-border);
 }
 
 /* Modals (Lesson detail + Add course search) */
