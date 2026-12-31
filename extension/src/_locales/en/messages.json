@@ -1,0 +1,14 @@
+{
+	"extName": {
+		"message": "TechniOne — Toolkit for Technion",
+		"description": "Extension name displayed in Chrome and Chrome Web Store"
+	},
+	"extShortName": {
+		"message": "TechniOne",
+		"description": "Short extension name (max 12 chars)"
+	},
+	"extDescription": {
+		"message": "Unofficial companion for Technion students: assignments, GPA calculator, portal enhancements, PDF printing & campus tools.",
+		"description": "Short summary displayed in Chrome and Chrome Web Store (max 132 chars)"
+	}
+}

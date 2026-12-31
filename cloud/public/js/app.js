@@ -29,6 +29,7 @@ import {
 	unsubscribePush,
 	updatePushPrefs,
 	urlBase64ToUint8Array,
+	wipeCloudData,
 } from "./api.js";
 import {
 	addDaysToKey,
@@ -2426,6 +2427,28 @@ function bindEvents() {
 		}
 		if (e.target.closest("#push-test-btn")) {
 			handleTestPush();
+			return;
+		}
+		if (e.target.closest("#wipe-cloud-data-btn")) {
+			const confirmed = window.confirm(
+				"האם למחוק לצמיתות את כל הנתונים השמורים בשרת TechniOne Cloud (מטלות, ציונים, קורסים, בחינות, מערכת שעות, אסימון מודל מוצפן והתראות Push)? פעולה זו אינה ניתנת לביטול."
+			);
+			if (!confirmed) return;
+			try {
+				await wipeCloudData();
+				if (navigator.serviceWorker?.controller) {
+					navigator.serviceWorker.controller.postMessage({type: "CLEAR_API_CACHE"});
+				}
+				state.pushStatus = state.pushStatus
+					? {...state.pushStatus, subscriptionCount: 0}
+					: null;
+				state.pushDeviceSubscribed = false;
+				state.pushDeviceEndpoint = null;
+				showToast("כל הנתונים נמחקו בהצלחה מהענן");
+				await refreshDashboard({manual: true});
+			} catch (err) {
+				showToast(err.message || "מחיקת הנתונים מהענן נכשלה");
+			}
 			return;
 		}
 		if (e.target.closest("#logout-btn")) {

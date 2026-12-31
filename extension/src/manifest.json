@@ -1,8 +1,9 @@
 {
-	"name": "TechniOne",
-	"short_name": "TechniOne",
+	"name": "__MSG_extName__",
+	"short_name": "__MSG_extShortName__",
 	"author": "TechniOne",
-	"description": "הכל במקום אחד — מטלות, ממוצע, כלים והתחברות חכמה לטכניון.",
+	"description": "__MSG_extDescription__",
+	"default_locale": "he",
 	"homepage_url": "https://github.com/danprav04/technion-plus-cloud",
 	"icons": {
 		"16": "icons/technione/icon-16.png",
@@ -12,7 +13,7 @@
 	},
 	"version": "5.0.5",
 	"manifest_version": 3,
-	"minimum_chrome_version": "121",
+	"minimum_chrome_version": "126",
 	"background": {
 		"service_worker": "js/service_worker.js",
 		"type": "module"
@@ -31,20 +32,25 @@
 		"page": "html/hub.html",
 		"open_in_tab": true
 	},
-	"permissions": ["storage", "offscreen", "tabs", "notifications", "downloads", "alarms"],
+	"permissions": ["storage", "offscreen", "notifications", "downloads", "alarms", "scripting"],
 	"host_permissions": [
-		"https://*.technion.ac.il/*",
-		"https://panoptotech.cloud.panopto.eu/*",
-		"https://login.microsoftonline.com/*",
-		"https://curlbus.app/*"
+		"https://moodle26.technion.ac.il/*",
+		"https://moodle27.technion.ac.il/*",
+		"https://moodle28.technion.ac.il/*",
+		"https://moodle29.technion.ac.il/*",
+		"https://moodle30.technion.ac.il/*",
+		"https://grades.technion.ac.il/*",
+		"https://grades.cs.technion.ac.il/*",
+		"https://portalex.technion.ac.il/*",
+		"https://students.technion.ac.il/*",
+		"https://webwork.technion.ac.il/*"
 	],
+	"optional_host_permissions": ["https://login.microsoftonline.com/*", "https://curlbus.app/*"],
 	"content_scripts": [
 		{
 			"js": ["js/login_script.js"],
 			"matches": [
 				"https://panoptotech.cloud.panopto.eu/*",
-				"https://bookme.technion.ac.il/*",
-				"https://login.microsoftonline.com/*",
 				"https://students.technion.ac.il/login/index.php",
 				"https://moodle26.technion.ac.il/",
 				"https://moodle26.technion.ac.il/my/",
@@ -75,22 +81,22 @@
 			"run_at": "document_end"
 		},
 		{
-			"css": ["css/download.css", "css/panopto.css"],
+			"css": ["css/colours.css", "css/download.css", "css/panopto.css"],
 			"js": ["js/panopto.js"],
 			"matches": ["https://panoptotech.cloud.panopto.eu/Panopto/Pages/*"]
 		},
 		{
-			"css": ["css/download.css"],
+			"css": ["css/colours.css", "css/download.css"],
 			"js": ["js/webcourse.js", "js/cs.js"],
 			"matches": ["https://grades.cs.technion.ac.il/*"]
 		},
 		{
-			"css": ["css/download.css"],
+			"css": ["css/colours.css", "css/download.css"],
 			"js": ["js/grades.js"],
 			"matches": ["https://grades.technion.ac.il/*"]
 		},
 		{
-			"css": ["css/moodle.css", "css/moodle_colouring.css", "css/moodle_dark.css"],
+			"css": ["css/colours.css", "css/moodle.css", "css/moodle_colouring.css", "css/moodle_dark.css"],
 			"js": ["js/moodle.js"],
 			"matches": [
 				"https://moodle26.technion.ac.il/*",
@@ -114,7 +120,7 @@
 			"run_at": "document_idle"
 		},
 		{
-			"css": ["css/sap.css"],
+			"css": ["css/colours.css", "css/sap.css"],
 			"js": ["js/sap.js"],
 			"matches": ["https://portalex.technion.ac.il/irj/portal/external*", "https://portalex.technion.ac.il/ovv/*"]
 		}
@@ -133,11 +139,7 @@
 			"matches": ["https://*.technion.ac.il/*"]
 		},
 		{
-			"resources": ["lib/cheesefork/share-histograms.js"],
-			"matches": ["https://grades.technion.ac.il/*"]
-		},
-		{
-			"resources": ["css/sap.css"],
+			"resources": ["css/colours.css", "css/sap.css"],
 			"matches": ["https://portalex.technion.ac.il/*"]
 		}
 	]

@@ -524,8 +524,8 @@ async function gatherCloudPayload(): Promise<{
 
 	const moodleEnabled = Boolean(
 		data.moodle_cal_enabled &&
-			((data.quick_login && (data.enable_login || data.external_enable)) ||
-				(data.moodle_cal_prop && data.moodle_cal_prop !== "0"))
+		((data.quick_login && (data.enable_login || data.external_enable)) ||
+			(data.moodle_cal_prop && data.moodle_cal_prop !== "0"))
 	);
 	let rawMoodleBody: string | null = null;
 	try {
@@ -756,7 +756,7 @@ async function gatherCloudPayload(): Promise<{
 			return g;
 		});
 	}
-	if (data.cloud_autonomous_moodle === false) {
+	if (!data.cloud_autonomous_moodle) {
 		result.feeds = {moodle: null};
 	} else if (moodleEnabled && data.moodle_cal_prop && data.moodle_cal_prop !== "0") {
 		result.feeds = {
@@ -1169,8 +1169,7 @@ async function runCloudSync(reason: string, allowRemoteCommands = true): Promise
 				loginReady &&
 				pre.webwork_cal_enabled &&
 				Date.now() - (pre.webwork_cal_update ?? 0) > 15 * 60 * 1000;
-			needsWebworkDiscovery =
-				loginReady && pre.webwork_cal_enabled && (!pre.webwork_cal_update || !hasWwData);
+			needsWebworkDiscovery = loginReady && pre.webwork_cal_enabled && (!pre.webwork_cal_update || !hasWwData);
 
 			if (needsMoodleDiscovery || needsWebworkDiscovery) {
 				suppressStorageUntil = Date.now() + 60_000;
@@ -1425,6 +1424,55 @@ export async function TE_testCloudConnection(
 		return {ok: true, error: null, serverTime: dashJson.serverTime};
 	} catch (err) {
 		console.error("TechniOne: cloud connection test failed —", err);
+		return {ok: false, error: classifyError(err)};
+	}
+}
+
+/** Permanently delete all synced user data from the configured TechniOne Cloud Worker. */
+export async function TE_wipeCloudData(): Promise<{ok: boolean; error: string | null}> {
+	const cfg = (await chrome.storage.local.get({
+		cloud_sync_url: "",
+		cloud_sync_token: "",
+	})) as Pick<StorageData, "cloud_sync_url" | "cloud_sync_token">;
+	const norm = normalizeCloudSyncUrl(cfg.cloud_sync_url);
+	if (!norm.ok) return {ok: false, error: norm.error};
+
+	const trimmedToken = (cfg.cloud_sync_token ?? "").trim();
+	if (!trimmedToken) return {ok: false, error: "missing_token"};
+
+	try {
+		const res = await fetchWithTimeout(
+			`${norm.url}/api/data/wipe`,
+			{
+				method: "POST",
+				headers: {
+					"Authorization": `Bearer ${trimmedToken}`,
+					"Content-Type": "application/json",
+				},
+				body: JSON.stringify({confirm: "DELETE_ALL_DATA"}),
+			},
+			SYNC_TIMEOUT_MS
+		);
+		if (res.status === 401) return {ok: false, error: "unauthorized"};
+		if (!res.ok) return {ok: false, error: `http_${res.status}`};
+		const body = (await res.json()) as {ok?: boolean};
+		if (!body?.ok) return {ok: false, error: "invalid_wipe_response"};
+
+		suppressStorageUntil = Date.now() + SUPPRESS_AFTER_APPLY_MS;
+		clearDeferredCloudSyncAlarm();
+		await saveStorageSafe(
+			{
+				cloud_sync_enabled: false,
+				cloud_autonomous_moodle: false,
+				cloud_assignments_cache: [],
+				cloud_local_actions: {},
+				cloud_sync_last: null,
+			},
+			"wipe_cloud_data"
+		);
+		return {ok: true, error: null};
+	} catch (err) {
+		console.error("TechniOne: cloud wipe failed —", err);
 		return {ok: false, error: classifyError(err)};
 	}
 }

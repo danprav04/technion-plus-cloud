@@ -14,9 +14,11 @@ cloud/wrangler.jsonc
 technion-plus-backup*.json
 *-backup*.json
 
-# Cloud drive sync / OS temp files
+# Cloud drive sync / OS / IDE / agent temp files
 .tmp.drivedownload/
 .tmp.driveupload/
 .DS_Store
 Thumbs.db
 *.log
+.idea/
+.agent/

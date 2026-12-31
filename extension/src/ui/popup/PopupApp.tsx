@@ -44,6 +44,7 @@ export function PopupApp() {
 			const bg = await chrome.action.getBadgeBackgroundColor({});
 			if (bg[0] === 215 && bg[1] === 0 && bg[2] === 34) setBusError(true);
 			await resetBadge();
+			await setStorage({cal_seen: 0}, "popupClearSeen");
 		})();
 	}, []);
 

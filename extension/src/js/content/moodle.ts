@@ -204,7 +204,7 @@
 			{length: 12},
 			(_, i) => `hsl(${82 + 30 * i}, 100%, 25%) ${(100 * i) / 12}% ${(100 * (i + 1)) / 12}%`
 		);
-		slider.style.backgroundImage = `linear-gradient(to left, ${stops.join(", ")}) !important`;
+		slider.style.setProperty("background-image", `linear-gradient(to left, ${stops.join(", ")})`, "important");
 		return linksGrid;
 	}
 
@@ -263,38 +263,18 @@
 			createDownloadLink(linksGrid, moodleId, 0, "הורדת כל הקבצים בקורס");
 			const semMap: Record<string, string> = {"חורף": "200", "אביב": "201", "קיץ": "202"};
 			const sem = semMap[titleMatch?.groups?.csemester ?? ""] ?? "200";
+			const now = new Date();
+			const peryr = now.getMonth() >= 9 ? now.getFullYear() : now.getFullYear() - 1;
 			el(
 				"a",
 				linksGrid,
 				"tplus_download",
 				{
-					href: `https://portalex.technion.ac.il/ovv/?sap-theme=sap_belize&sap-language=HE&sap-ui-language=HE#/details/2026/${sem}/SM/${courseNum}`,
+					href: `https://portalex.technion.ac.il/ovv/?sap-theme=sap_belize&sap-language=HE&sap-ui-language=HE#/details/${peryr}/${sem}/SM/${courseNum}`,
 					target: "_blank",
 				},
 				"דף הקורס ב־SAP"
 			);
-
-			const st = (await chrome.storage.local.get({videos_data: {}, videos_courses: []})) as Pick<
-				StorageData,
-				"videos_data" | "videos_courses"
-			>;
-			const shortNum = courseNum.substring(1, 4) + courseNum.substring(5, 8);
-			const matched = st.videos_courses.find((c) => c.join(" ").includes(shortNum));
-			const videos = matched ? st.videos_data[matched[0]] : undefined;
-			videos?.forEach((v, i) => {
-				const base = v.t > 0 ? ["הרצאה", "תרגול"][v.t - 1] : videos.length > 1 ? `וידאו #${i + 1}` : "וידאו";
-				el(
-					"a",
-					linksGrid,
-					"tplus_download",
-					{
-						href: `https://panoptotech.cloud.panopto.eu/Panopto/Pages/Sessions/List.aspx#folderID="${v.l}"`,
-						target: "_blank",
-						title: v.vn || shortNum,
-					},
-					`${base} (פנופטו)`
-				);
-			});
 		}
 
 		for (const section of document.querySelectorAll(".section.main.clearfix")) {

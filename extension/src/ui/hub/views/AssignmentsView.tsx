@@ -9,7 +9,7 @@ import {
 } from "../../../js/core/assignments.js";
 import {sendBgMessage} from "../../../js/core/messages.js";
 import {setStorage, useStorage} from "../../../js/core/storage.js";
-import {formatDueCountdown} from "../../../js/utils.js";
+import {formatDueCountdown, resetBadge} from "../../../js/utils.js";
 import {EmptyState} from "../../components/EmptyState";
 import {Icon} from "../../components/Icons";
 import type {ToastMessage} from "../../components/Toast";
@@ -70,6 +70,8 @@ export function AssignmentsView({
 
 	useEffect(() => {
 		initialLoadDoneRef.current = true;
+		void resetBadge();
+		void setStorage({cal_seen: 0}, "assignmentsClearSeen");
 		void refresh(false, true);
 	}, [refresh, st.filter_toggles]);
 

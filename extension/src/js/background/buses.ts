@@ -1,3 +1,4 @@
+import {CURLBUS_ORIGIN, hasOptionalOrigin} from "../core/permissions.js";
 import {getStorage, setStorage} from "../core/storage.js";
 import {calculateBuses} from "../utils.js";
 import {notify} from "./notifications.js";
@@ -36,6 +37,12 @@ export async function toggleBusAlert(lineNumber: string): Promise<string[]> {
 export async function checkBusAlerts(): Promise<void> {
 	const {bus_station, bus_time, bus_alerts} = await getStorage(["bus_station", "bus_time", "bus_alerts"]);
 	if (bus_alerts.length === 0) return;
+
+	if (!(await hasOptionalOrigin(CURLBUS_ORIGIN))) {
+		await notify("הרשאת הגישה ל־curlbus.app לא ניתנה. התראות אוטובוסים בוטלו.", false);
+		await shutBusAlerts();
+		return;
+	}
 
 	try {
 		const arrivals = await calculateBuses(bus_station);

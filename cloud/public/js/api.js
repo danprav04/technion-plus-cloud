@@ -311,6 +311,14 @@ export async function requestGradesSync(token = getToken()) {
 	});
 }
 
+export async function wipeCloudData(token = getToken()) {
+	return apiJsonRequest("/api/data/wipe", {
+		method: "POST",
+		body: {confirm: "DELETE_ALL_DATA"},
+		token,
+	});
+}
+
 export async function refreshExams(force = true, token = getToken()) {
 	return apiJsonRequest("/api/exams/refresh", {
 		method: "POST",

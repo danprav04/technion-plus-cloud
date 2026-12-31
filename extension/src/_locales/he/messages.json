@@ -1,0 +1,14 @@
+{
+	"extName": {
+		"message": "TechniOne",
+		"description": "Extension name displayed in Chrome and Chrome Web Store"
+	},
+	"extShortName": {
+		"message": "TechniOne",
+		"description": "Short extension name (max 12 chars)"
+	},
+	"extDescription": {
+		"message": "הכל במקום אחד — מטלות, ממוצע, כלים והתחברות חכמה לטכניון.",
+		"description": "Short summary displayed in Chrome and Chrome Web Store (max 132 chars)"
+	}
+}

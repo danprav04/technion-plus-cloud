@@ -1,3 +1,4 @@
+import {MS_LOGIN_ORIGIN, hasOptionalOrigin} from "../core/permissions.js";
 import {decodeLegacyId, getStorage, setStorage} from "../core/storage.js";
 import {MOODLE_BASE_URL} from "../core/links.js";
 import {
@@ -12,8 +13,8 @@ import {parseCsIcal, parseMoodleIcal} from "../hw_parsers.js";
 import {notify, setBadgeState} from "./notifications.js";
 import {parseHtmlViaOffscreen} from "./offscreen_client.js";
 
-const THIRTY_DAYS_MS = 30 * 24 * 60 * 60 * 1000;
 const EIGHT_HOURS_MS = 8 * 60 * 60 * 1000;
+const THIRTY_DAYS_MS = 30 * 24 * 60 * 60 * 1000;
 const FETCH_TIMEOUT_MS = 15_000;
 
 const delay = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -133,6 +134,10 @@ async function loginMoodleNormal(headOnly: boolean): Promise<{response: ParsedMo
 
 		const {username, email_server, enable_login} = await getStorage(["username", "email_server", "enable_login"]);
 		if (!enable_login || !username) return null;
+		if (!(await hasOptionalOrigin(MS_LOGIN_ORIGIN))) {
+			console.warn("TechniOne: Microsoft SSO optional permission not granted; skipping background Moodle login");
+			return null;
+		}
 
 		const windowId = await findNormalWindowId();
 		if (windowId === null) return null;
@@ -343,7 +348,8 @@ async function checkMoodleCalendar(
 async function checkCsCalendar(
 	uidnArr: [string, string],
 	csPassword: string,
-	seenMap: Record<string, string[]>
+	seenMap: Record<string, string[]>,
+	lastUpdate: number
 ): Promise<void> {
 	const uid = decodeLegacyId(uidnArr);
 	if (!uid || !csPassword) return;
@@ -368,15 +374,30 @@ async function checkCsCalendar(
 
 		const now = Date.now();
 		const thirtyDaysAhead = now + THIRTY_DAYS_MS;
-		const hasNew = parsed.assignments.some((item) => {
-			if (!item.dueAt || item.dueAt < now || item.dueAt > thirtyDaysAhead) return false;
-			const courseKey = item.courseNum ?? "";
-			const seenTitles = seenMap[courseKey] ?? [];
-			return !seenTitles.includes(`[[${item.title}]]`);
-		});
+		const nextSeen: Record<string, string[]> = {};
+		for (const [k, list] of Object.entries(seenMap ?? {})) {
+			if (Array.isArray(list)) nextSeen[k] = [...list];
+		}
 
-		await setStorage({cs_cal_update: now}, "checkCsCalendar");
-		if (hasNew) await alertNewHW(1);
+		let hasNew = false;
+		let seenChanged = false;
+		for (const item of parsed.assignments) {
+			if (!item.dueAt || item.dueAt < now || item.dueAt > thirtyDaysAhead) continue;
+			const courseKey = item.courseNum ?? "";
+			const token = `[[${item.title}]]`;
+			const list = nextSeen[courseKey] ?? [];
+			if (!list.includes(token)) {
+				hasNew = true;
+				seenChanged = true;
+				nextSeen[courseKey] = [...list, token];
+			}
+		}
+
+		const isInitialBaseline = lastUpdate === 0 && Object.keys(seenMap ?? {}).length === 0;
+		const patch: Partial<StorageData> = {cs_cal_update: now};
+		if (seenChanged) patch.cs_cal_seen = nextSeen;
+		await setStorage(patch, "checkCsCalendar");
+		if (hasNew && !isInitialBaseline) await alertNewHW(1);
 	} catch (err) {
 		console.error("TechniOne: CS calendar check failed", err);
 	}
@@ -553,37 +574,6 @@ async function discoverWebworkCourses(
 	return scanWebworkAssignments();
 }
 
-export async function updateVideosCache(timestamp = Date.now()): Promise<boolean> {
-	const headers = new Headers({
-		Authorization: "Basic Y291bHBsZWRseXNlcXVhbGxvbmVyd2FyOjZhODk1NTljMmQyYzFlNDViZTQyYzk3MDQ3N2E3MDRhMDkwNjg0ODg=",
-		"Content-Type": "application/json",
-	});
-
-	try {
-		const res = await fetch(
-			"https://12041543-fd22-49b6-bf91-5fa9cf6046b2-bluemix.cloudant.com/tpvideos/v_Data%3Abff4cb5a16c3d92e443287a965d1f385",
-			{method: "GET", headers}
-		);
-		if (!res.ok) return false;
-		const dbData = (await res.json()) as {_id?: string; data?: Record<string, RecordingCourse>};
-		if (!dbData.data || !dbData._id) return false;
-
-		const coursesList: string[][] = [];
-		const videosData: Record<string, RecordingCourse["v"]> = {};
-		for (const [courseId, info] of Object.entries(dbData.data)) {
-			const entry = [courseId, info.n];
-			if (info.a) entry.push(info.a);
-			coursesList.push(entry);
-			videosData[courseId] = info.v;
-		}
-		await setStorage({videos_courses: coursesList, videos_data: videosData, videos_update: timestamp}, "videos");
-		return true;
-	} catch (err) {
-		console.error("TechniOne: failed updating recordings cache", err);
-		return false;
-	}
-}
-
 async function executeScheduledUpdate(options: {forceWebwork?: boolean}): Promise<ScheduledUpdateResult> {
 	const st = await getStorage([
 		"uidn_arr",
@@ -598,18 +588,15 @@ async function executeScheduledUpdate(options: {forceWebwork?: boolean}): Promis
 		"filter_toggles",
 		"cs_cal_enabled",
 		"cs_cal_pass",
+		"cs_cal_update",
 		"cs_cal_seen",
 		"webwork_cal_enabled",
 		"webwork_cal_update",
 		"webwork_cal_courses",
 		"webwork_cal_events",
-		"videos_update",
 	]);
 
 	const now = Date.now();
-	if (st.videos_update < now - THIRTY_DAYS_MS) {
-		await updateVideosCache(now);
-	}
 
 	const loginEnabled = (st.external_enable || st.enable_login) && st.quick_login;
 	const checkMoodle = loginEnabled && st.moodle_cal_enabled;
@@ -658,7 +645,7 @@ async function executeScheduledUpdate(options: {forceWebwork?: boolean}): Promis
 	}
 
 	if (st.cs_cal_enabled) {
-		await checkCsCalendar(st.uidn_arr, st.cs_cal_pass, st.cs_cal_seen);
+		await checkCsCalendar(st.uidn_arr, st.cs_cal_pass, st.cs_cal_seen, st.cs_cal_update);
 	}
 
 	return result;

@@ -1189,6 +1189,17 @@ export function renderStatusView(container, state) {
 						<span>התנתק</span>
 					</button>
 				</div>
+
+				<div class="settings-row" style="margin-top: 4px;">
+					<div>
+						<div>מחיקת כל הנתונים מהענן</div>
+						<div class="settings-desc">מוחק לצמיתות את כל המטלות, הציונים, הבחינות, המערכת, הקישורים המוצפנים והתראות Push מהשרת</div>
+					</div>
+					<button type="button" id="wipe-cloud-data-btn" class="btn btn-danger btn-sm">
+						${ICONS.trash}
+						<span>מחק הכל מהענן</span>
+					</button>
+				</div>
 			</section>
 		</div>
 

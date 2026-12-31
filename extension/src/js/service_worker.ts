@@ -5,15 +5,31 @@ import {
 	TE_pushAssignmentAction,
 	TE_scheduleCloudSync,
 	TE_testCloudConnection,
+	TE_wipeCloudData,
 } from "./cloud_sync.js";
 import {TE_syncGrades} from "./grades_sync.js";
+import {syncMicrosoftLoginScript} from "./core/permissions.js";
 import {setStorage} from "./core/storage.js";
 import {generateCalculatorCourseId} from "./grades_parser.js";
 import {BUS_ALARM_NAME, checkBusAlerts, shutBusAlerts, toggleBusAlert} from "./background/buses.js";
 import {enqueueDownloads, handleDownloadChanged, startSingleDownload} from "./background/downloads.js";
 import {broadcastToMoodleTabs} from "./background/moodle_broadcast.js";
 import {notify} from "./background/notifications.js";
-import {runScheduledUpdate, updateVideosCache} from "./background/updaters.js";
+import {runScheduledUpdate} from "./background/updaters.js";
+
+const LOGIN_SCRIPT_WATCHED_KEYS = new Set(["quick_login", "enable_login", "external_enable"]);
+
+function isVersionOlder(current: string, target: string): boolean {
+	const a = current.split(".").map((n) => parseInt(n, 10) || 0);
+	const b = target.split(".").map((n) => parseInt(n, 10) || 0);
+	const len = Math.max(a.length, b.length);
+	for (let i = 0; i < len; i++) {
+		const av = a[i] ?? 0;
+		const bv = b[i] ?? 0;
+		if (av !== bv) return av < bv;
+	}
+	return false;
+}
 
 const CLOUD_SYNC_WATCHED_KEYS = new Set([
 	"grades",
@@ -43,6 +59,7 @@ async function initializeExtension(): Promise<void> {
 		cloud_sync_enabled?: boolean;
 	};
 	await syncCloudAlarm(Boolean(cloud_sync_enabled));
+	await syncMicrosoftLoginScript();
 	await setStorage({bus_alerts: [], dl_queue: [], dl_current: 0}, "init");
 }
 
@@ -91,6 +108,15 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
 						counts: null,
 						sources: null,
 					} satisfies CloudSyncStatus);
+				});
+			return true;
+
+		case "TE_cloud_wipe_now":
+			TE_wipeCloudData()
+				.then(sendResponse)
+				.catch((err) => {
+					console.error("TechniOne: cloud wipe failed", err);
+					sendResponse({ok: false, error: err instanceof Error ? err.message : "unknown_error"});
 				});
 			return true;
 
@@ -151,12 +177,6 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
 				});
 			return true;
 
-		case "TE_update_videos_now":
-			updateVideosCache()
-				.then((ok) => sendResponse({ok}))
-				.catch(() => sendResponse({ok: false}));
-			return true;
-
 		case "TE_toggle_bus_alert":
 			toggleBusAlert(String(message.lineNumber ?? ""))
 				.then((alerts) => sendResponse({ok: true, alerts}))
@@ -198,6 +218,12 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
 
 chrome.storage.onChanged.addListener((changes, areaName) => {
 	if (areaName !== "local") return;
+	for (const key of Object.keys(changes)) {
+		if (LOGIN_SCRIPT_WATCHED_KEYS.has(key)) {
+			void syncMicrosoftLoginScript();
+			break;
+		}
+	}
 	if (Object.hasOwn(changes, "cloud_sync_enabled")) {
 		const enabled = Boolean(changes.cloud_sync_enabled.newValue);
 		void syncCloudAlarm(enabled);
@@ -212,6 +238,14 @@ chrome.storage.onChanged.addListener((changes, areaName) => {
 			return;
 		}
 	}
+});
+
+chrome.permissions.onAdded.addListener(() => {
+	void syncMicrosoftLoginScript();
+});
+
+chrome.permissions.onRemoved.addListener(() => {
+	void syncMicrosoftLoginScript();
 });
 
 chrome.downloads.onChanged.addListener((delta) => {
@@ -262,13 +296,17 @@ chrome.runtime.onInstalled.addListener((details) => {
 				grades: [],
 			})) as {dark_mode?: boolean; grades: CalculatorCourse[]};
 
-			if (details.previousVersion < "4.5.0" && typeof legacy.dark_mode === "boolean") {
+			if (isVersionOlder(details.previousVersion, "4.5.0") && typeof legacy.dark_mode === "boolean") {
 				await setStorage({theme: legacy.dark_mode ? "dark" : "light"}, "migrate450");
 			}
-			if (details.previousVersion < "4.6.0" && Array.isArray(legacy.grades) && legacy.grades.length > 0) {
+			if (
+				isVersionOlder(details.previousVersion, "4.6.0") &&
+				Array.isArray(legacy.grades) &&
+				legacy.grades.length > 0
+			) {
 				await setStorage({grades: normalizeLegacyGrades(legacy.grades)}, "migrate460");
 			}
-			if (details.previousVersion < "4.7.1") {
+			if (isVersionOlder(details.previousVersion, "4.7.1")) {
 				await setStorage({moodle_cal_prop: ""}, "migrate471");
 			}
 		}

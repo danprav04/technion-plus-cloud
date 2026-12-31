@@ -37,7 +37,6 @@ export const STORAGE_DEFAULTS: StorageData = {
 	user_agenda: {},
 	pinned_assignments: [],
 	cal_seen: 0,
-	organizer_fullscreen: false,
 	filter_toggles: DEFAULT_FILTER_TOGGLES,
 
 	moodle_cal_enabled: true,
@@ -56,11 +55,6 @@ export const STORAGE_DEFAULTS: StorageData = {
 	webwork_cal_update: 0,
 	webwork_cal_courses: {},
 	webwork_cal_events: {},
-
-	videos_update: 0,
-	videos_last: [],
-	videos_data: {},
-	videos_courses: [],
 
 	panopto_save: true,
 	panopto_speed: 1,
@@ -105,6 +99,15 @@ export const TRANSIENT_BACKUP_KEYS = new Set([
 	"cloud_sync_lock",
 	"cloud_assignments_cache",
 	"cloud_local_actions",
+]);
+export const SECRET_BACKUP_KEYS = new Set([
+	"uidn_arr",
+	"maor_p",
+	"phrase",
+	"term",
+	"moodle_cal_prop",
+	"cs_cal_pass",
+	"cloud_sync_token",
 ]);
 const UNSAFE_OBJECT_KEYS = new Set(["__proto__", "constructor", "prototype"]);
 
@@ -229,23 +232,30 @@ export function encodeLegacyId(idn: string): [string, string] {
 	return encodeLegacySecret(reverseString(idn));
 }
 
-export function sanitizeBackupPayload(raw: Record<string, unknown>): Record<string, unknown> {
+export function sanitizeBackupPayload(
+	raw: Record<string, unknown>,
+	options: {includeSecrets?: boolean} = {}
+): Record<string, unknown> {
+	const includeSecrets = options.includeSecrets ?? true;
 	const cleaned: Record<string, unknown> = {};
 	for (const [key, value] of Object.entries(raw)) {
 		if (TRANSIENT_BACKUP_KEYS.has(key) || UNSAFE_OBJECT_KEYS.has(key)) continue;
+		if (!includeSecrets && SECRET_BACKUP_KEYS.has(key)) continue;
 		cleaned[key] = value;
 	}
 	return cleaned;
 }
 
-export async function exportBackupJson(): Promise<string> {
+export async function exportBackupJson(options: {includeSecrets?: boolean} = {}): Promise<string> {
+	const includeSecrets = options.includeSecrets ?? false;
 	const all = (await chrome.storage.local.get(null)) as Record<string, unknown>;
 	const payload = {
 		app: "TechniOne",
 		format: 1,
+		includesSecrets: includeSecrets,
 		exportedAt: new Date().toISOString(),
 		version: chrome.runtime.getManifest().version,
-		data: sanitizeBackupPayload(all),
+		data: sanitizeBackupPayload(all, {includeSecrets}),
 	};
 	return JSON.stringify(payload, null, 2);
 }

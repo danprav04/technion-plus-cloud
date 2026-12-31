@@ -1166,6 +1166,39 @@ async function handlePushPrefs(request: Request, env: Env): Promise<Response> {
 	return jsonResponse({ok: true, prefs: next});
 }
 
+async function handleDataWipe(request: Request, env: Env): Promise<Response> {
+	const rawBody = await readOptionalJsonBodyWithLimit(request);
+	const confirm =
+		rawBody && typeof rawBody === "object" && "confirm" in rawBody
+			? (rawBody as {confirm?: unknown}).confirm
+			: null;
+	if (confirm !== "DELETE_ALL_DATA") {
+		throw new ValidationError("missing confirm: DELETE_ALL_DATA", 400);
+	}
+
+	const tables = [
+		"assignments",
+		"courses",
+		"grades",
+		"pending_actions",
+		"sync_log",
+		"push_subscriptions",
+		"notification_prefs",
+		"sent_notifications",
+		"cloud_feeds",
+		"remote_commands",
+		"exams",
+		"exam_sync_meta",
+		"course_schedules",
+		"course_terms",
+		"schedule_prefs",
+		"schedule_sync_meta",
+	];
+	await env.DB.batch(tables.map((table) => env.DB.prepare(`DELETE FROM ${table}`)));
+
+	return jsonResponse({ok: true, wiped: true, deletedAt: Date.now()});
+}
+
 async function handlePushTest(request: Request, env: Env): Promise<Response> {
 	const rawBody = await readOptionalJsonBodyWithLimit(request);
 	const {endpoint} = validatePushTestPayload(rawBody);
@@ -1310,6 +1343,9 @@ export default {
 			}
 			if (request.method === "POST" && path === "/api/push/test") {
 				return await handlePushTest(request, env);
+			}
+			if (request.method === "POST" && path === "/api/data/wipe") {
+				return await handleDataWipe(request, env);
 			}
 			return errorResponse("not found", 404);
 		} catch (err) {

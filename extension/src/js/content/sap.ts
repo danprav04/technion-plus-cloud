@@ -96,11 +96,15 @@
 		await attachWidget(widget, course);
 
 		if (!document.querySelector("link[data-t1-sap-css]")) {
+			const coloursLink = document.createElement("link");
+			coloursLink.rel = "stylesheet";
+			coloursLink.dataset.t1ColoursCss = "1";
+			coloursLink.href = chrome.runtime.getURL("css/colours.css");
 			const link = document.createElement("link");
 			link.rel = "stylesheet";
 			link.dataset.t1SapCss = "1";
 			link.href = chrome.runtime.getURL("css/sap.css");
-			document.head.append(link);
+			document.head.append(coloursLink, link);
 		}
 	}
 

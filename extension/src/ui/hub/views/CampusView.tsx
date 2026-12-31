@@ -2,6 +2,7 @@ import {useEffect, useState} from "preact/hooks";
 import {BUS_STATIONS} from "../../../js/core/buses.js";
 import {CAMPUS_LINKS, openStudentsPortal, SOFTWARE_LINKS} from "../../../js/core/links.js";
 import {sendBgMessage} from "../../../js/core/messages.js";
+import {CURLBUS_ORIGIN, hasOptionalOrigin, requestOptionalOrigin} from "../../../js/core/permissions.js";
 import {setStorage, useStorage} from "../../../js/core/storage.js";
 import {calculateBuses} from "../../../js/utils.js";
 import {EmptyState} from "../../components/EmptyState";
@@ -71,12 +72,24 @@ export function CampusView({
 
 function BusesPanel({notify}: {notify: (text: string, kind?: ToastMessage["kind"]) => void}) {
 	const [st] = useStorage(["allow_timings", "bus_station", "bus_time", "bus_alerts"]);
+	const [hasCurlbusPerm, setHasCurlbusPerm] = useState<boolean | null>(null);
 	const [arrivals, setArrivals] = useState<BusArrival[]>([]);
 	const [loading, setLoading] = useState(false);
 	const [error, setError] = useState<string | null>(null);
 
 	useEffect(() => {
 		if (!st.allow_timings) return;
+		let cancelled = false;
+		void hasOptionalOrigin(CURLBUS_ORIGIN).then((ok) => {
+			if (!cancelled) setHasCurlbusPerm(ok);
+		});
+		return () => {
+			cancelled = true;
+		};
+	}, [st.allow_timings]);
+
+	useEffect(() => {
+		if (!st.allow_timings || !hasCurlbusPerm) return;
 		let cancelled = false;
 		const load = async () => {
 			setLoading(true);
@@ -98,7 +111,22 @@ function BusesPanel({notify}: {notify: (text: string, kind?: ToastMessage["kind"
 			cancelled = true;
 			clearInterval(id);
 		};
-	}, [st.allow_timings, st.bus_station]);
+	}, [st.allow_timings, hasCurlbusPerm, st.bus_station]);
+
+	const handleEnableTimings = async () => {
+		const granted = await requestOptionalOrigin(CURLBUS_ORIGIN);
+		setHasCurlbusPerm(granted);
+		await setStorage({allow_timings: true}, "enableTimings");
+		if (!granted) {
+			notify("גישה ל־curlbus.app לא אושרה — שעות המסעדות זמינות, וזמני אוטובוסים דורשים הרשאה", "info");
+		}
+	};
+
+	const handleGrantCurlbus = async () => {
+		const granted = await requestOptionalOrigin(CURLBUS_ORIGIN);
+		setHasCurlbusPerm(granted);
+		if (!granted) notify("לא אושרה גישה ל־curlbus.app", "err");
+	};
 
 	if (!st.allow_timings) {
 		return (
@@ -108,12 +136,25 @@ function BusesPanel({notify}: {notify: (text: string, kind?: ToastMessage["kind"
 					title="כלי הזמנים כבוי"
 					description="הפעל את 'אוטובוסים ומסעדות בקמפוס' בהגדרות המודולים כדי לצפות בזמני אמת."
 					action={
-						<button
-							type="button"
-							class="btn btn-primary btn-sm"
-							onClick={() => void setStorage({allow_timings: true}, "enableTimings")}
-						>
+						<button type="button" class="btn btn-primary btn-sm" onClick={() => void handleEnableTimings()}>
 							הפעל עכשיו
+						</button>
+					}
+				/>
+			</div>
+		);
+	}
+
+	if (hasCurlbusPerm === false) {
+		return (
+			<div class="card">
+				<EmptyState
+					icon="bus"
+					title="נדרשת הרשאה ל־curlbus.app"
+					description="כדי להציג זמני הגעה בזמן אמת של אוטובוסים, יש לאשר גישה חד-פעמית ל־https://curlbus.app (נשלח רק מספר תחנה)."
+					action={
+						<button type="button" class="btn btn-primary btn-sm" onClick={() => void handleGrantCurlbus()}>
+							אשר גישה לזמני אוטובוסים
 						</button>
 					}
 				/>

@@ -56,10 +56,6 @@ jobs:
           npm ci
           npx vite build
           test -s dist/manifest.json
-          if [ ! -s dist/lib/cheesefork/share-histograms.js ]; then
-            echo "::error::Expected dist/lib/cheesefork/share-histograms.js to be downloaded and non-empty during Vite build."
-            exit 1
-          fi
 
       - name: Determine version and tag
         id: meta
@@ -106,6 +102,24 @@ jobs:
             exit 1
           fi
 
+          # Clean Chrome Web Store ZIP (must NOT contain self-hosted update_url)
+          CWS_ZIP_NAME="technione-${VERSION}-cws.zip"
+          python3 - extension/dist "${DIST}/${CWS_ZIP_NAME}" <<'PY'
+          import os, sys, zipfile
+          src, dest = sys.argv[1], sys.argv[2]
+          with zipfile.ZipFile(dest, "w", zipfile.ZIP_DEFLATED) as zf:
+              for root, dirs, files in os.walk(src):
+                  dirs.sort()
+                  for fn in sorted(files):
+                      fp = os.path.join(root, fn)
+                      rel = os.path.relpath(fp, src).replace(os.sep, "/")
+                      info = zipfile.ZipInfo(rel, date_time=(2020, 1, 1, 0, 0, 0))
+                      info.compress_type = zipfile.ZIP_DEFLATED
+                      info.external_attr = 0o644 << 16
+                      with open(fp, "rb") as f:
+                          zf.writestr(info, f.read())
+          PY
+
           node -e '
             const fs = require("node:fs");
             const p = process.argv[1];
@@ -149,12 +163,13 @@ jobs:
             exit 1
           fi
 
-          (cd "${DIST}" && sha256sum "${CRX_NAME}" "${ZIP_NAME}" update.xml > SHA256SUMS.txt)
+          (cd "${DIST}" && sha256sum "${CRX_NAME}" "${ZIP_NAME}" "${CWS_ZIP_NAME}" update.xml > SHA256SUMS.txt)
           cat "${DIST}/SHA256SUMS.txt"
 
           echo "extension_id=${EXT_ID}" >> "${GITHUB_OUTPUT}"
           echo "crx_name=${CRX_NAME}" >> "${GITHUB_OUTPUT}"
           echo "zip_name=${ZIP_NAME}" >> "${GITHUB_OUTPUT}"
+          echo "cws_zip_name=${CWS_ZIP_NAME}" >> "${GITHUB_OUTPUT}"
           echo "codebase_url=${CODEBASE_URL}" >> "${GITHUB_OUTPUT}"
 
       - name: Publish GitHub Release
@@ -165,6 +180,7 @@ jobs:
           EXT_ID: ${{ steps.pack.outputs.extension_id }}
           CRX_NAME: ${{ steps.pack.outputs.crx_name }}
           ZIP_NAME: ${{ steps.pack.outputs.zip_name }}
+          CWS_ZIP_NAME: ${{ steps.pack.outputs.cws_zip_name }}
           CODEBASE_URL: ${{ steps.pack.outputs.codebase_url }}
         run: |
           set -euo pipefail
@@ -173,9 +189,10 @@ jobs:
           **TechniOne ${TAG}** (Chrome Extension v${VERSION})
 
           - Extension ID: \`${EXT_ID}\`
+          - Chrome Web Store ZIP (no \`update_url\`): \`${CWS_ZIP_NAME}\`
           - Update XML URL: \`${UPDATE_XML_URL}\`
           - CRX3 Package: \`${CRX_NAME}\`
-          - Unpacked ZIP: \`${ZIP_NAME}\`
+          - Self-Hosted Unpacked ZIP: \`${ZIP_NAME}\`
           - Checksums: \`SHA256SUMS.txt\`
           EOF
 

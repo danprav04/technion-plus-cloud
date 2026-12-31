@@ -1,5 +1,5 @@
 import {defineConfig} from "vite";
-import {resolve, dirname, basename} from "node:path";
+import {resolve} from "node:path";
 import {viteStaticCopy} from "vite-plugin-static-copy";
 import fs from "node:fs";
 import {minify as minifyHTMLSVG} from "html-minifier-next";
@@ -80,6 +80,11 @@ function copyPlugin(isProd: boolean) {
 				rename: {stripBase: 2},
 			},
 			{
+				src: "src/_locales/**/*",
+				dest: "_locales",
+				rename: {stripBase: 2},
+			},
+			{
 				src: "src/resources/**/*",
 				dest: "resources",
 				rename: {stripBase: 2},
@@ -116,28 +121,6 @@ function copyPlugin(isProd: boolean) {
 			},
 		],
 	});
-}
-
-function downloadPlugin(url: string, destRelative: string) {
-	return {
-		name: "download",
-		async writeBundle(options: {dir: string}) {
-			const outDir = options.dir;
-			const fullDestPath = resolve(outDir, destRelative);
-			fs.mkdirSync(dirname(fullDestPath), {recursive: true});
-
-			try {
-				const response = await fetch(url);
-				if (!response.ok) {
-					throw new Error(`Download failed: ${response.status} ${response.statusText}`);
-				}
-				fs.writeFileSync(fullDestPath, await response.text(), "utf8");
-				console.log(`Downloaded ${basename(destRelative)}`);
-			} catch (err) {
-				console.error(`Failed to download ${basename(destRelative)}:`, err);
-			}
-		},
-	};
 }
 
 function zipPlugin(outDir: string, isProd: boolean) {
@@ -283,21 +266,9 @@ export default defineConfig(({mode}) => {
 				},
 			},
 		},
-		plugins: [
-			cleanPlugin(outDir),
-			copyPlugin(isProd),
-			injectHtmlCssPlugin(isProd),
-			downloadPlugin(
-				"https://raw.githubusercontent.com/michael-maltsev/cheese-fork/gh-pages/share-histograms.js",
-				"lib/cheesefork/share-histograms.js"
-			),
-			zipPlugin(outDir, isProd),
-		],
+		plugins: [cleanPlugin(outDir), copyPlugin(isProd), injectHtmlCssPlugin(isProd), zipPlugin(outDir, isProd)],
 		resolve: {
 			tsconfigPaths: true,
-		},
-		define: {
-			"window.IS_PRODUCTION": JSON.stringify(isProd),
 		},
 	};
 });

@@ -32,7 +32,6 @@ type StorageData = {
 	user_agenda: {[key: string]: HWAssignment};
 	pinned_assignments: number[];
 	cal_seen: number;
-	organizer_fullscreen: boolean;
 	filter_toggles: MoodleFilterToggles;
 
 	// --- Module: Moodle ---
@@ -54,12 +53,6 @@ type StorageData = {
 	webwork_cal_update: number;
 	webwork_cal_courses: {[key: string]: WebWorkCourse};
 	webwork_cal_events: {[key: string]: WebWorkAssignment};
-
-	// --- Module: Videos ---
-	videos_update: number;
-	videos_last: string[];
-	videos_data: {[key: string]: RecordingCourse["v"]};
-	videos_courses: string[][];
 
 	// --- Module: Panopto ---
 	panopto_save: boolean;
@@ -244,18 +237,6 @@ type WebWorkCourse = {
 	name: string;
 	lti: string;
 	num?: string;
-};
-
-type RecordingCourse = {
-	n: string;
-	v: {
-		vn: string;
-		l: string;
-		p: number;
-		t: number;
-		b: string;
-	}[];
-	a?: string;
 };
 
 type BusVisit = {

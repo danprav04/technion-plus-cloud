@@ -17,7 +17,8 @@ Two components share this contract:
 - CORS on `/api/*`: `Access-Control-Allow-Origin: *`, allow headers `Authorization, Content-Type`,
   methods `GET, POST, OPTIONS`; answer `OPTIONS` preflight with 204. (The extension's service worker calls
   the API cross-origin without extra host permissions.)
-- **Never** send passwords, the CS calendar password, Moodle auth tokens or ID numbers to the cloud.
+- **Never** send passwords, the CS calendar password, session cookies, or ID numbers to the cloud.
+  (The read-only Moodle iCal `authtoken` is sent **only** when the user explicitly opts into `cloud_autonomous_moodle` — default `false` — and is encrypted at rest with AES-256-GCM using `FEED_ENCRYPTION_KEY`.)
 
 ## Identifiers
 
@@ -168,6 +169,12 @@ Notifications fire automatically on:
 - The Worker fetches active-semester exam dates (`FI`/`FB` מועד א׳/ב׳ and `MI`/`M2`/`M3` בחנים) for the unique 8-digit course numbers present in `courses` and `assignments.course_num` directly from Technion's public read-only SAP OData API (`Z_CM_EV_CDIR_DATA_SRV/SmObjectSet?$expand=Exams`), falling back to the public `technion-sap-info-fetcher` `gh-pages` snapshot when SAP returns errors (e.g. scheduled RFC outages).
 - Results are cached in D1 (`exams` + `exam_sync_meta`), refreshed automatically on the 30-minute Cron Trigger (6h TTL when active courses are unchanged, 30m backoff on failure), lazily on `GET /api/dashboard`, after `POST /api/sync`, or manually via `POST /api/exams/refresh` (`{"force": true}`, 15s cooldown).
 - `GET /api/dashboard` includes `exams: [{ uid, courseNum, courseName, peryr, perid, kind, label, examDate, startTime, endTime, examAt, notes, url, updatedAt }]` and `examSync: { lastRunAt, lastOk, lastSource, lastError, lastCount, peryr, perid }`.
+
+## Data Wipe (`POST /api/data/wipe`)
+
+- `POST /api/data/wipe` (Bearer or CSRF-checked session cookie): requires JSON body `{"confirm":"DELETE_ALL_DATA"}`.
+- Deletes all rows across all 16 D1 tables (`assignments`, `courses`, `grades`, `pending_actions`, `sync_log`, `push_subscriptions`, `notification_prefs`, `sent_notifications`, `cloud_feeds`, `remote_commands`, `exams`, `exam_sync_meta`, `course_schedules`, `course_terms`, `schedule_prefs`, `schedule_sync_meta`).
+- Returns `200 {"ok":true,"wiped":true,"deletedAt":<ms>}`.
 
 ## Automatic Weekly Schedule (`schedule`, `/api/schedule/*`)
 

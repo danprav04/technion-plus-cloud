@@ -14,7 +14,6 @@
 		btn.textContent = `${label === "הכל" ? "הורדת כל הקבצים" : `הורדת ${label}`} (${fileLinks.length})`;
 
 		btn.addEventListener("click", async () => {
-			const isWebcourse = location.hostname.includes("webcourse");
 			const pagePrefix = location.href.includes("ho_")
 				? `${clean(decodeURIComponent(decodeURIComponent(location.href.split("ho_")[1].split(".html")[0])))}/`
 				: "";
@@ -31,18 +30,12 @@
 
 			const list = fileLinks.map(([href, ticketTitle]) => {
 				const sub = useSubfolders ? `${clean(ticketTitle)}/` : "";
-				if (isWebcourse) {
-					const lastPart = href.split("/").pop()?.split("?")[0] ?? "file";
-					return {u: href, n: `${courseTitle}/${pagePrefix}${sub}${cleanFile(decodeURIComponent(lastPart))}`};
-				}
 				const fileName = decodeURIComponent(href.split("/WCFiles/")[1] ?? "file");
 				return {u: fileName, n: `${courseTitle}/${pagePrefix}${sub}${cleanFile(fileName)}`};
 			});
 
-			const subPre = isWebcourse
-				? ""
-				: `${decodeURIComponent(fileLinks[0][0]).split("?")[1]?.split("/WCFiles/")[0] ?? ""}/WCFiles/`;
-			const chunk: DownloadItem = {sys: isWebcourse ? 3 : 2, sub_pre: subPre, list};
+			const subPre = `${decodeURIComponent(fileLinks[0][0]).split("?")[1]?.split("/WCFiles/")[0] ?? ""}/WCFiles/`;
+			const chunk: DownloadItem = {sys: 2, sub_pre: subPre, list};
 			await chrome.runtime.sendMessage({mess_t: "multi_download", chunk});
 		});
 

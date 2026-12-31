@@ -11,23 +11,6 @@
 		"display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:1em;padding:10px 14px;" +
 		"border-radius:10px;border:1px solid rgba(94,106,210,0.35);background:rgba(94,106,210,0.06);width:max-content;max-width:100%;";
 
-	const cfBtn = document.createElement("a");
-	cfBtn.className = "tplus_download";
-	cfBtn.textContent = isEn ? "Share histograms with CheeseFork" : "שיתוף היסטוגרמות עם CheeseFork";
-	cfBtn.addEventListener("click", () => {
-		const script = document.createElement("script");
-		script.charset = "utf-8";
-		script.src = chrome.runtime.getURL("lib/cheesefork/share-histograms.js");
-		script.onload = () => cfBtn.remove();
-		script.onerror = () => {
-			setStatus(
-				isEn ? "Failed loading CheeseFork histogram helper" : "טעינת רכיב שיתוף ההיסטוגרמות נכשלה",
-				"err"
-			);
-		};
-		(document.head || document.documentElement).append(script);
-	});
-
 	const syncBtn = document.createElement("a");
 	syncBtn.className = "tplus_download";
 	syncBtn.setAttribute("role", "button");
@@ -90,6 +73,6 @@
 		}
 	});
 
-	bar.append(syncBtn, cfBtn, statusEl);
+	bar.append(syncBtn, statusEl);
 	contents.prepend(bar);
 })();

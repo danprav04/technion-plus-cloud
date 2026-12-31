@@ -1,8 +1,15 @@
 import {useEffect, useMemo, useRef, useState} from "preact/hooks";
 import {encode} from "uqr";
 import type {ScheduledUpdateResult} from "../../../js/background/updaters.js";
-import {buildMailComposeUrl, normalizeCloudSyncUrl} from "../../../js/core/links.js";
+import {normalizeCloudSyncUrl} from "../../../js/core/links.js";
 import {sendBgMessage} from "../../../js/core/messages.js";
+import {
+	CURLBUS_ORIGIN,
+	MS_LOGIN_ORIGIN,
+	hasOptionalOrigin,
+	requestOptionalOrigin,
+	syncMicrosoftLoginScript,
+} from "../../../js/core/permissions.js";
 import {
 	decodeLegacyId,
 	decodeLegacyPassword,
@@ -94,6 +101,7 @@ function AccountTab({notify}: {notify: (text: string, kind?: ToastMessage["kind"
 	const [externalUser, setExternalUser] = useState(false);
 	const [saving, setSaving] = useState(false);
 	const [hydrated, setHydrated] = useState(false);
+	const [hasMsPerm, setHasMsPerm] = useState<boolean | null>(null);
 
 	useEffect(() => {
 		if (!ready || hydrated) return;
@@ -105,6 +113,26 @@ function AccountTab({notify}: {notify: (text: string, kind?: ToastMessage["kind"
 		setHydrated(true);
 	}, [ready, hydrated, st]);
 
+	useEffect(() => {
+		let cancelled = false;
+		void hasOptionalOrigin(MS_LOGIN_ORIGIN).then((ok) => {
+			if (!cancelled) setHasMsPerm(ok);
+		});
+		return () => {
+			cancelled = true;
+		};
+	}, [st.enable_login, st.external_enable, st.quick_login]);
+
+	const handleGrantMsPermission = async () => {
+		const granted = await requestOptionalOrigin(MS_LOGIN_ORIGIN);
+		setHasMsPerm(granted);
+		await syncMicrosoftLoginScript();
+		notify(
+			granted ? "הרשאת ההתחברות ל־Microsoft אושרה" : "הרשאה ל־login.microsoftonline.com לא אושרה",
+			granted ? "ok" : "err"
+		);
+	};
+
 	const handleSave = async (e: Event) => {
 		e.preventDefault();
 		if (saving) return;
@@ -112,10 +140,17 @@ function AccountTab({notify}: {notify: (text: string, kind?: ToastMessage["kind"
 		try {
 			const cleanUser = username.trim();
 			const cleanId = idn.trim();
-			const encodedPass = encodeLegacyPassword(password);
-			const encodedId = encodeLegacyId(cleanId);
 			const enableLogin = cleanUser !== "" && password !== "";
 			const externalEnable = externalUser && password !== "" && cleanId !== "";
+			const needsMsPerm = enableLogin && !externalEnable && st.quick_login;
+			let msGranted = hasMsPerm === true;
+			if (needsMsPerm && !msGranted) {
+				msGranted = await requestOptionalOrigin(MS_LOGIN_ORIGIN);
+				setHasMsPerm(msGranted);
+			}
+
+			const encodedPass = encodeLegacyPassword(password);
+			const encodedId = encodeLegacyId(cleanId);
 
 			await setStorage(
 				{
@@ -129,8 +164,13 @@ function AccountTab({notify}: {notify: (text: string, kind?: ToastMessage["kind"
 				},
 				"saveAccount"
 			);
+			await syncMicrosoftLoginScript();
 
 			if ((enableLogin || externalEnable) && st.quick_login) {
+				if (needsMsPerm && !msGranted) {
+					notify("הפרטים נשמרו, אך התחברות אוטומטית ב־Microsoft דורשת אישור הרשאה", "info");
+					return;
+				}
 				notify("הפרטים נשמרו — מתחבר למודל ומסנכרן מקורות...", "info");
 				const updateRes = await sendBgMessage<ScheduledUpdateResult>({
 					mess_t: "TE_update_info_now",
@@ -164,14 +204,31 @@ function AccountTab({notify}: {notify: (text: string, kind?: ToastMessage["kind"
 				<Switch
 					checked={st.quick_login}
 					onChange={(val) => {
-						void setStorage({quick_login: val}, "toggleQuickLogin").then(() => {
+						void (async () => {
+							if (val && st.enable_login && !st.external_enable) {
+								const granted = await requestOptionalOrigin(MS_LOGIN_ORIGIN);
+								setHasMsPerm(granted);
+							}
+							await setStorage({quick_login: val}, "toggleQuickLogin");
+							await syncMicrosoftLoginScript();
 							if (val && (st.enable_login || st.external_enable)) {
 								void sendBgMessage({mess_t: "TE_update_info_now", forceWebwork: true});
 							}
-						});
+						})();
 					}}
 				/>
 			</div>
+
+			{st.quick_login && st.enable_login && !st.external_enable && hasMsPerm === false && (
+				<div class="banner banner-warn" style={{justifyContent: "space-between", flexWrap: "wrap", gap: "8px"}}>
+					<span>
+						חיבור אוטומטי דרך Microsoft SSO דורש אישור הרשאה אופציונלית ל־login.microsoftonline.com.
+					</span>
+					<button type="button" class="btn btn-sm btn-primary" onClick={() => void handleGrantMsPermission()}>
+						אשר הרשאת Microsoft
+					</button>
+				</div>
+			)}
 
 			<div class="form-grid-2">
 				<div class="field">
@@ -482,7 +539,17 @@ function ModulesTab({notify}: {notify: (text: string, kind?: ToastMessage["kind"
 				</div>
 				<Switch
 					checked={st.allow_timings}
-					onChange={(val) => void setStorage({allow_timings: val}, "allowTimings")}
+					onChange={(val) => {
+						void (async () => {
+							if (val) {
+								const granted = await requestOptionalOrigin(CURLBUS_ORIGIN);
+								if (!granted) {
+									notify("גישה ל־curlbus.app לא אושרה — זמני אוטובוסים ימתינו לאישור", "info");
+								}
+							}
+							await setStorage({allow_timings: val}, "allowTimings");
+						})();
+					}}
 				/>
 			</div>
 
@@ -564,6 +631,7 @@ function CloudTab({notify}: {notify: (text: string, kind?: ToastMessage["kind"])
 	const [showQr, setShowQr] = useState(false);
 	const [testing, setTesting] = useState(false);
 	const [syncing, setSyncing] = useState(false);
+	const [wiping, setWiping] = useState(false);
 	const [pullingGrades, setPullingGrades] = useState(false);
 	const [hydrated, setHydrated] = useState(false);
 
@@ -675,6 +743,25 @@ function CloudTab({notify}: {notify: (text: string, kind?: ToastMessage["kind"])
 		}
 	};
 
+	const handleWipeCloudData = async () => {
+		const confirmed = window.confirm(
+			"האם למחוק לצמיתות את כל הנתונים המסונכרנים משרת TechniOne Cloud האישי שלך (מטלות, ציונים, קורסים, בחינות, מערכת שעות, קישור Moodle מוצפן והתראות Push)? פעולה זו אינה ניתנת לביטול."
+		);
+		if (!confirmed) return;
+		setWiping(true);
+		try {
+			const res = await sendBgMessage<{ok: boolean; error?: string}>({mess_t: "TE_cloud_wipe_now"});
+			notify(
+				res?.ok
+					? "כל הנתונים נמחקו מהענן וסנכרון הענן כובה"
+					: `מחיקת הנתונים מהענן נכשלה: ${translateCloudError(res?.error)}`,
+				res?.ok ? "ok" : "err"
+			);
+		} finally {
+			setWiping(false);
+		}
+	};
+
 	return (
 		<div class="settings-stack">
 			<div class="card settings-stack">
@@ -755,6 +842,29 @@ function CloudTab({notify}: {notify: (text: string, kind?: ToastMessage["kind"])
 			</div>
 
 			<div class="card settings-stack">
+				<div
+					class="card card-tight settings-stack"
+					style={{background: "var(--surface-subtle)", gap: "6px", fontSize: "12.5px"}}
+				>
+					<strong style={{color: "var(--text-primary)"}}>גילוי נאות לפני הפעלת סנכרון ענן</strong>
+					<span class="setting-desc">
+						בהפעלת TechniOne Cloud המידע הבא נשלח אל כתובת ה־Worker האישית שתזין ב־HTTPS: מטלות (מודל, GR++,
+						WeBWorK ומטלות אישיות), שמות קורסים, ציונים ומצבי ביצוע/נעיצה. בנוסף, לחיצה על כפתור משיכת
+						ציונים ב־PWA שולחת פקודת <code>sync_grades</code> שמאפשרת לתוסף לפתוח לשונית רקע של{" "}
+						<code>grades.technion.ac.il</code> ולסנכרן את הציונים חזרה.
+					</span>
+					<span class="setting-desc">
+						סיסמאות הטכניון, מספר הזהות, סיסמת GR++ ועוגיות התחברות <strong>אינם נשלחים לעולם</strong>.{" "}
+						<a
+							href="https://github.com/danprav04/technion-plus-cloud/blob/main/docs/PRIVACY.md"
+							target="_blank"
+							rel="noopener noreferrer"
+						>
+							למדיניות הפרטיות המלאה
+						</a>
+					</span>
+				</div>
+
 				<div class="setting-row">
 					<div class="setting-copy">
 						<span class="setting-title">הפעל סנכרון עם TechniOne Cloud</span>
@@ -773,13 +883,22 @@ function CloudTab({notify}: {notify: (text: string, kind?: ToastMessage["kind"])
 					<div class="setting-copy">
 						<span class="setting-title">סנכרון אוטונומי של מודל מהענן (אופציונלי)</span>
 						<span class="setting-desc">
-							כאשר מופעל במפורש, שומר ב־D1 שלך בצורה מוצפנת (AES-256-GCM) את קישור לוח השנה לקריאה בלבד של
-							מודל לעדכונים כל 30 דקות גם כשהמחשב כבוי.
+							כאשר מופעל במפורש, שומר ב־D1 שלך בצורה מוצפנת (AES-256-GCM) את אסימון לוח השנה לקריאה בלבד
+							של מודל (<code>userid</code> + <code>authtoken</code>) לעדכונים כל 30 דקות גם כשהמחשב כבוי.
+							כיבוי המתג מוחק את האסימון מהשרת בסנכרון הבא.
 						</span>
 					</div>
 					<Switch
 						checked={st.cloud_autonomous_moodle}
-						onChange={(val) => void setStorage({cloud_autonomous_moodle: val}, "cloudAutoMoodle")}
+						onChange={(val) => {
+							if (val) {
+								const ok = window.confirm(
+									"הפעלת סנכרון מודל אוטונומי תשלח את אסימון יומן ה־iCal לקריאה בלבד של מודל (userid + authtoken) לשרת ה־Cloudflare האישי שלך, שם הוא יוצפן ב־AES-256-GCM. האם להמשיך?"
+								);
+								if (!ok) return;
+							}
+							void setStorage({cloud_autonomous_moodle: val}, "cloudAutoMoodle");
+						}}
 					/>
 				</div>
 
@@ -842,6 +961,15 @@ function CloudTab({notify}: {notify: (text: string, kind?: ToastMessage["kind"])
 							<span>פתח לוח בקרה</span>
 						</a>
 					)}
+					<button
+						type="button"
+						class="btn btn-sm btn-danger"
+						disabled={wiping || !normalized.ok || !token.trim()}
+						onClick={() => void handleWipeCloudData()}
+					>
+						<Icon name="trash" size={13} />
+						<span>{wiping ? "מוחק מהענן..." : "מחק את כל הנתונים בענן"}</span>
+					</button>
 				</div>
 
 				{showQr && qrSvgData && (
@@ -984,6 +1112,7 @@ function AppearanceTab() {
 function BackupTab({notify}: {notify: (text: string, kind?: ToastMessage["kind"]) => void}) {
 	const fileRef = useRef<HTMLInputElement>(null);
 	const [storageKb, setStorageKb] = useState<string>("—");
+	const [includeSecrets, setIncludeSecrets] = useState(false);
 
 	useEffect(() => {
 		void chrome.storage.local.getBytesInUse(null).then((bytes) => {
@@ -992,7 +1121,7 @@ function BackupTab({notify}: {notify: (text: string, kind?: ToastMessage["kind"]
 	}, []);
 
 	const handleExport = async () => {
-		const json = await exportBackupJson();
+		const json = await exportBackupJson({includeSecrets});
 		const blob = new Blob([json], {type: "application/json;charset=utf-8"});
 		const url = URL.createObjectURL(blob);
 		const a = document.createElement("a");
@@ -1000,7 +1129,7 @@ function BackupTab({notify}: {notify: (text: string, kind?: ToastMessage["kind"]
 		a.download = `technione-backup-${new Date().toISOString().slice(0, 10)}.json`;
 		a.click();
 		URL.revokeObjectURL(url);
-		notify("קובץ הגיבוי נוצר והורד", "ok");
+		notify(includeSecrets ? "קובץ גיבוי מלא (כולל פרטים רגישים) נוצר והורד" : "קובץ הגיבוי נוצר והורד", "ok");
 	};
 
 	const handleImport = async (file: File | undefined) => {
@@ -1026,15 +1155,32 @@ function BackupTab({notify}: {notify: (text: string, kind?: ToastMessage["kind"]
 	return (
 		<div class="card settings-stack">
 			<div class="setting-copy">
-				<span class="setting-title">גיבוי ושחזור מלא (תואם גם לגיבויי Technion++)</span>
+				<span class="setting-title">גיבוי ושחזור (תואם גם לגיבויי Technion++)</span>
 				<span class="setting-desc">
-					הקובץ כולל את פרטי ההתחברות, הציונים, המטלות והגדרות הענן שלך — שמור אותו במקום בטוח.
+					כברירת מחדל, הייצוא אינו כולל סיסמאות, מספר זהות ואסימוני גישה (מיוצאים רק העדפות, קורסים, ציונים
+					ומטלות אישיות).
 				</span>
 			</div>
+			<label style={{display: "flex", alignItems: "center", gap: "8px", fontSize: "13px", cursor: "pointer"}}>
+				<input
+					type="checkbox"
+					checked={includeSecrets}
+					onChange={(e) => setIncludeSecrets((e.currentTarget as HTMLInputElement).checked)}
+				/>
+				<span>כלול פרטים רגישים (סיסמת הטכניון, מספר זהות, סיסמת GR++ ואסימוני Moodle / Cloud)</span>
+			</label>
+			{includeSecrets && (
+				<div class="banner banner-warn">
+					<span>
+						אזהרה: הקובץ שייוצא יכיל פרטים רגישים (סיסמה, מספר זהות ואסימוני גישה) ללא הצפנה חזקה. שמור אותו
+						באופן פרטי ואל תשתף אותו.
+					</span>
+				</div>
+			)}
 			<div style={{display: "flex", gap: "8px", flexWrap: "wrap"}}>
 				<button type="button" class="btn btn-primary btn-sm" onClick={() => void handleExport()}>
 					<Icon name="download" size={14} />
-					<span>ייצוא גיבוי JSON</span>
+					<span>{includeSecrets ? "ייצוא גיבוי מלא (JSON)" : "ייצוא גיבוי JSON"}</span>
 				</button>
 				<button type="button" class="btn btn-sm" onClick={() => fileRef.current?.click()}>
 					<Icon name="upload" size={14} />
@@ -1058,15 +1204,7 @@ function BackupTab({notify}: {notify: (text: string, kind?: ToastMessage["kind"]
 }
 
 function AboutTab() {
-	const [st] = useStorage(["email_preference", "username", "email_server"]);
 	const version = chrome.runtime.getManifest().version;
-	const mailUrl = buildMailComposeUrl(
-		st.email_preference,
-		"ethan.amiran@gmail.com",
-		"יצירת קשר - TechniOne",
-		st.username,
-		st.email_server
-	);
 
 	return (
 		<div class="card settings-stack">
@@ -1134,9 +1272,14 @@ function AboutTab() {
 					<Icon name="shield" size={14} />
 					<span>מדיניות פרטיות</span>
 				</a>
-				<a class="btn btn-sm" href={mailUrl} target="_blank" rel="noopener noreferrer">
-					<Icon name="mail" size={14} />
-					<span>פנייה למפתח המקורי</span>
+				<a
+					class="btn btn-sm"
+					href="https://github.com/danprav04/technion-plus-cloud/issues"
+					target="_blank"
+					rel="noopener noreferrer"
+				>
+					<Icon name="external" size={14} />
+					<span>דווח על תקלה / תמיכה</span>
 				</a>
 			</div>
 		</div>

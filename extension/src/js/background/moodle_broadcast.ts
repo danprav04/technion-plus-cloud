@@ -1,13 +1,18 @@
+const MOODLE_MATCH_PATTERNS = [
+	"https://moodle26.technion.ac.il/*",
+	"https://moodle27.technion.ac.il/*",
+	"https://moodle28.technion.ac.il/*",
+	"https://moodle29.technion.ac.il/*",
+	"https://moodle30.technion.ac.il/*",
+];
+
 export async function broadcastToMoodleTabs(message: {
 	mess_t: string;
 	angle?: number;
 	colour?: string;
-	source?: number;
+	source?: StorageData["moodle_colour_source"];
 }): Promise<void> {
-	const tabs = await chrome.tabs.query({url: "https://*.technion.ac.il/*"});
-	const moodleTabs = tabs.filter(
-		(tab) => typeof tab.url === "string" && /moodle\d*\.technion\.ac\.il/i.test(tab.url)
-	);
+	const moodleTabs = await chrome.tabs.query({url: MOODLE_MATCH_PATTERNS});
 	for (const tab of moodleTabs) {
 		if (tab.id === undefined) continue;
 		await chrome.tabs.sendMessage(tab.id, message).catch((err) => {
