@@ -438,7 +438,11 @@ export function validateAckPayload(raw: unknown): number[] {
 	return Array.from(uniqueIds);
 }
 
-export function validateActionPayload(raw: unknown): {uid: string; action: PendingActionType} {
+export function validateActionPayload(raw: unknown): {
+	uid: string;
+	action: PendingActionType;
+	source: "pwa" | "extension";
+} {
 	if (!isPlainObject(raw)) {
 		throw new ValidationError("body must be a JSON object");
 	}
@@ -448,9 +452,17 @@ export function validateActionPayload(raw: unknown): {uid: string; action: Pendi
 	if (typeof raw.action !== "string" || !ALLOWED_ACTIONS.has(raw.action)) {
 		throw new ValidationError("action must be one of: done, undone, pin, unpin");
 	}
+	let source: "pwa" | "extension" = "pwa";
+	if (raw.source !== undefined && raw.source !== null) {
+		if (raw.source !== "pwa" && raw.source !== "extension") {
+			throw new ValidationError("source must be one of: pwa, extension");
+		}
+		source = raw.source;
+	}
 	return {
 		uid: clampString(raw.uid, LIMITS.uid),
 		action: raw.action as PendingActionType,
+		source,
 	};
 }
 

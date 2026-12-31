@@ -14,6 +14,7 @@ import {parseHtmlViaOffscreen} from "./offscreen_client.js";
 
 const THIRTY_DAYS_MS = 30 * 24 * 60 * 60 * 1000;
 const EIGHT_HOURS_MS = 8 * 60 * 60 * 1000;
+const FETCH_TIMEOUT_MS = 15_000;
 
 const delay = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -61,6 +62,16 @@ function isMoodleLoggedInUrl(rawUrl: string | undefined): boolean {
 	);
 }
 
+async function fetchWithTimeout(url: string, init: RequestInit = {}, timeoutMs = FETCH_TIMEOUT_MS): Promise<Response> {
+	const controller = new AbortController();
+	const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+	try {
+		return await fetch(url, {...init, signal: controller.signal});
+	} finally {
+		clearTimeout(timeoutId);
+	}
+}
+
 async function fetchParsed<T = Record<string, unknown>>(
 	url: string,
 	info: string[],
@@ -73,7 +84,7 @@ async function fetchParsed<T = Record<string, unknown>>(
 		headers: body ? {"Content-Type": "application/x-www-form-urlencoded"} : {},
 		body: body || undefined,
 	};
-	const res = await fetch(url, init);
+	const res = await fetchWithTimeout(url, init);
 	if (!res.ok) throw new Error(`HTTP ${res.status} — ${res.statusText}`);
 	const text = headOnly ? "" : await res.text();
 	const parsed = await parseHtmlViaOffscreen<T>(text, info);
@@ -305,7 +316,7 @@ async function checkMoodleCalendar(
 
 	try {
 		const url = `${MOODLE_BASE_URL}/calendar/export_execute.php?preset_what=all&preset_time=recentupcoming&${calendarProp}`;
-		const res = await fetch(url);
+		const res = await fetchWithTimeout(url);
 		if (!res.ok) return;
 		const rawIcal = await res.text();
 		if (!rawIcal.includes("BEGIN:VCALENDAR")) return;
@@ -339,7 +350,7 @@ async function checkCsCalendar(
 
 	try {
 		const url = `https://grades.cs.technion.ac.il/cal/${uid}/${encodeURIComponent(csPassword)}`;
-		const res = await fetch(url);
+		const res = await fetchWithTimeout(url);
 		if (!res.ok) return;
 		const rawIcal = await res.text();
 		const parsed = parseCsIcal(rawIcal, {

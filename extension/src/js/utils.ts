@@ -142,6 +142,20 @@ export function translateCloudError(errorCode: string | null | undefined): strin
 	}
 }
 
+export function getFailedCloudSources(
+	sources: CloudSyncSources | null | undefined
+): {sys: HWSystem; error: string | null}[] {
+	if (!sources) return [];
+	const failed: {sys: HWSystem; error: string | null}[] = [];
+	for (const sys of ["moodle", "cs", "webwork", "ua"] as const) {
+		const status = sources[sys];
+		if (!status || status.ok) continue;
+		if (status.error === "disabled" || status.error === "unconfigured") continue;
+		failed.push({sys, error: status.error});
+	}
+	return failed;
+}
+
 export function translateGradesError(errorCode: string | null | undefined): string {
 	switch (errorCode) {
 		case "login_required":

@@ -95,6 +95,7 @@ export const STORAGE_DEFAULTS: StorageData = {
 	cloud_sync_lock: 0,
 	cloud_autonomous_moodle: false,
 	cloud_assignments_cache: [],
+	cloud_local_actions: {},
 };
 
 export const TRANSIENT_BACKUP_KEYS = new Set([
@@ -103,6 +104,7 @@ export const TRANSIENT_BACKUP_KEYS = new Set([
 	"bus_alerts",
 	"cloud_sync_lock",
 	"cloud_assignments_cache",
+	"cloud_local_actions",
 ]);
 const UNSAFE_OBJECT_KEYS = new Set(["__proto__", "constructor", "prototype"]);
 

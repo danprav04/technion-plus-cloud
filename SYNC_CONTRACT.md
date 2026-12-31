@@ -110,11 +110,11 @@ Body `{"ids": [17, 18]}` → deletes those pending actions. Response `{"ok":true
 }
 ```
 
-## `POST /api/assignments/action` (PWA)
+## `POST /api/assignments/action` (PWA or extension)
 
-Body `{"uid": "moodle:123456", "action": "done"}` → updates the row's `done`/`pinned` immediately in D1,
-and enqueues a pending action for the extension (replacing any earlier pending action for the same uid
-of the same kind — done/undone are one kind, pin/unpin another). Response `{"ok":true,"assignment":{...}}`.
+Body `{"uid": "moodle:123456", "action": "done", "source"?: "pwa" | "extension"}` → updates the row's `done`/`pinned` immediately in D1,
+and replaces any earlier pending action for the same uid of the same kind (done/undone are one kind, pin/unpin another).
+When `source` is `"extension"`, no new pending action is enqueued (preventing echo back to the extension). Response `{"ok":true,"assignment":{...}}`.
 Unknown uid → 404.
 
 ## Extension-side application of pending actions

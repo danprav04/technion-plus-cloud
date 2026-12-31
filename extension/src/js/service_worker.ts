@@ -1,4 +1,11 @@
-import {TE_cloudSync, TE_pullFromCloud, TE_scheduleCloudSync, TE_testCloudConnection} from "./cloud_sync.js";
+import {
+	DEFERRED_SYNC_ALARM_NAME,
+	TE_cloudSync,
+	TE_pullFromCloud,
+	TE_pushAssignmentAction,
+	TE_scheduleCloudSync,
+	TE_testCloudConnection,
+} from "./cloud_sync.js";
 import {TE_syncGrades} from "./grades_sync.js";
 import {setStorage} from "./core/storage.js";
 import {generateCalculatorCourseId} from "./grades_parser.js";
@@ -26,6 +33,7 @@ async function syncCloudAlarm(enabled: boolean): Promise<void> {
 		await chrome.alarms.create("TE_cloud_sync", {delayInMinutes: 2, periodInMinutes: 30});
 	} else {
 		await chrome.alarms.clear("TE_cloud_sync");
+		await chrome.alarms.clear(DEFERRED_SYNC_ALARM_NAME);
 	}
 }
 
@@ -83,6 +91,15 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
 						counts: null,
 						sources: null,
 					} satisfies CloudSyncStatus);
+				});
+			return true;
+
+		case "TE_cloud_assignment_action":
+			TE_pushAssignmentAction(String(message.uid ?? ""), message.action as CloudPendingActionType)
+				.then(sendResponse)
+				.catch((err) => {
+					console.error("TechniOne: cloud assignment action failed", err);
+					sendResponse({ok: false, error: err instanceof Error ? err.message : "unknown_error"});
 				});
 			return true;
 
@@ -216,6 +233,16 @@ chrome.alarms.onAlarm.addListener((alarm) => {
 			break;
 		case "TE_cloud_sync":
 			void TE_cloudSync("alarm");
+			break;
+		case DEFERRED_SYNC_ALARM_NAME:
+			void (async () => {
+				const {cloud_sync_enabled = false} = (await chrome.storage.local.get({cloud_sync_enabled: false})) as {
+					cloud_sync_enabled?: boolean;
+				};
+				if (cloud_sync_enabled) {
+					await TE_cloudSync("storage_change");
+				}
+			})();
 			break;
 		case BUS_ALARM_NAME:
 			void checkBusAlerts();

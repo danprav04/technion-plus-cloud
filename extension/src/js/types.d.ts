@@ -98,6 +98,7 @@ type StorageData = {
 	cloud_sync_lock: number;
 	cloud_autonomous_moodle: boolean;
 	cloud_assignments_cache: CloudAssignment[];
+	cloud_local_actions: {[key: string]: CloudLocalAction};
 };
 
 type MoodleFilterToggles = {
@@ -158,6 +159,13 @@ type CloudPendingAction = {
 	uid: string;
 	action: CloudPendingActionType;
 	createdAt: number;
+};
+
+type CloudLocalAction = {
+	uid: string;
+	kind: "done" | "pin";
+	action: CloudPendingActionType;
+	at: number;
 };
 
 type CloudRemoteCommand = {

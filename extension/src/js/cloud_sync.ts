@@ -22,16 +22,42 @@ import {
 
 export {normalizeCloudSyncUrl};
 
+export const DEFERRED_SYNC_ALARM_NAME = "TE_cloud_sync_deferred";
+
 const SYNC_TIMEOUT_MS = 20_000;
 const FETCH_TIMEOUT_MS = 15_000;
 const MIN_AUTO_SYNC_INTERVAL_MS = 60_000;
+const MIN_ALARM_DELAY_MS = 30_000;
 const STORAGE_LOCK_STALE_MS = 2 * 60 * 1000;
 const STORAGE_DEBOUNCE_MS = 8_000;
 const SUPPRESS_AFTER_APPLY_MS = 2_000;
 
 let activeSyncPromise: Promise<CloudSyncStatus> | null = null;
+let activeFlushPromise: Promise<{ok: boolean; error: string | null; had404: boolean; remaining: number}> | null = null;
 let debounceTimer: ReturnType<typeof setTimeout> | null = null;
 let suppressStorageUntil = 0;
+
+function scheduleDeferredCloudSync(waitMs: number): void {
+	const clampedWait = Math.max(1_000, waitMs);
+	if (typeof chrome !== "undefined" && chrome.alarms?.create) {
+		void chrome.alarms.create(DEFERRED_SYNC_ALARM_NAME, {
+			when: Date.now() + Math.max(MIN_ALARM_DELAY_MS, clampedWait),
+		});
+	}
+	if (clampedWait < MIN_ALARM_DELAY_MS) {
+		if (debounceTimer !== null) clearTimeout(debounceTimer);
+		debounceTimer = setTimeout(() => {
+			debounceTimer = null;
+			void TE_cloudSync("storage_change");
+		}, clampedWait);
+	}
+}
+
+function clearDeferredCloudSyncAlarm(): void {
+	if (typeof chrome !== "undefined" && chrome.alarms?.clear) {
+		void chrome.alarms.clear(DEFERRED_SYNC_ALARM_NAME);
+	}
+}
 
 function detectBrowser(): "chrome" | "firefox" {
 	if (chrome.runtime.getURL("").startsWith("moz-extension://")) return "firefox";
@@ -126,6 +152,162 @@ async function executeRemoteSyncGradesCommand(baseUrl: string, token: string): P
 	);
 
 	return gradeRes.ok;
+}
+
+async function runFlushPendingLocalActions(
+	baseUrl: string,
+	token: string
+): Promise<{ok: boolean; error: string | null; had404: boolean; remaining: number}> {
+	const attempted = new Set<string>();
+	let lastError: string | null = null;
+	let had404 = false;
+
+	while (true) {
+		const raw = (await chrome.storage.local.get({cloud_local_actions: {}})) as Pick<
+			StorageData,
+			"cloud_local_actions"
+		>;
+		const pendingMap = raw.cloud_local_actions ?? {};
+		const entries = Object.entries(pendingMap)
+			.filter(([key, entry]) => entry && !attempted.has(`${key}@${entry.at}`))
+			.sort((a, b) => (a[1].at ?? 0) - (b[1].at ?? 0));
+
+		if (entries.length === 0) {
+			return {
+				ok: lastError === null,
+				error: lastError,
+				had404,
+				remaining: Object.keys(pendingMap).length,
+			};
+		}
+
+		for (const [key, entry] of entries) {
+			attempted.add(`${key}@${entry.at}`);
+			try {
+				const res = await fetchWithTimeout(
+					`${baseUrl}/api/assignments/action`,
+					{
+						method: "POST",
+						headers: {
+							"Authorization": `Bearer ${token}`,
+							"Content-Type": "application/json",
+						},
+						body: JSON.stringify({
+							uid: entry.uid,
+							action: entry.action,
+							source: "extension",
+						}),
+					},
+					FETCH_TIMEOUT_MS
+				);
+
+				if (res.status === 401) {
+					const latest = (await chrome.storage.local.get({cloud_local_actions: {}})) as Pick<
+						StorageData,
+						"cloud_local_actions"
+					>;
+					return {
+						ok: false,
+						error: "unauthorized",
+						had404,
+						remaining: Object.keys(latest.cloud_local_actions ?? {}).length,
+					};
+				}
+
+				if (res.status === 404) {
+					had404 = true;
+					continue;
+				}
+
+				if (!res.ok) {
+					lastError = `http_${res.status}`;
+					continue;
+				}
+
+				// Atomically remove the flushed action (only if not superseded by a newer toggle)
+				// and update cloud_assignments_cache so un-marking/un-pinning never flickers back.
+				const latest = (await chrome.storage.local.get({
+					cloud_local_actions: {},
+					cloud_assignments_cache: [],
+				})) as Pick<StorageData, "cloud_local_actions" | "cloud_assignments_cache">;
+				const nextActions = {...(latest.cloud_local_actions ?? {})};
+				if (nextActions[key]?.at === entry.at) {
+					delete nextActions[key];
+					const nextCache = Array.isArray(latest.cloud_assignments_cache)
+						? latest.cloud_assignments_cache.map((item) => {
+								if (item?.uid !== entry.uid) return item;
+								if (entry.kind === "done") return {...item, done: entry.action === "done"};
+								return {...item, pinned: entry.action === "pin"};
+							})
+						: [];
+					await saveStorageSafe(
+						{cloud_local_actions: nextActions, cloud_assignments_cache: nextCache},
+						"flush_local_action_ok"
+					);
+				}
+			} catch (err) {
+				console.warn(`TechniOne: failed pushing assignment action ${entry.uid} (${entry.action}) —`, err);
+				lastError = classifyError(err);
+			}
+		}
+	}
+}
+
+function flushPendingLocalActions(
+	baseUrl: string,
+	token: string
+): Promise<{ok: boolean; error: string | null; had404: boolean; remaining: number}> {
+	if (activeFlushPromise) return activeFlushPromise;
+	activeFlushPromise = runFlushPendingLocalActions(baseUrl, token).finally(() => {
+		activeFlushPromise = null;
+	});
+	return activeFlushPromise;
+}
+
+/** Immediately push a local done/undone/pin/unpin toggle to TechniOne Cloud without waiting for full sync. */
+export async function TE_pushAssignmentAction(
+	uid: string,
+	action: CloudPendingActionType
+): Promise<{ok: boolean; error: string | null}> {
+	const config = (await chrome.storage.local.get({
+		cloud_sync_enabled: false,
+		cloud_sync_url: "",
+		cloud_sync_token: "",
+		cloud_local_actions: {},
+	})) as Pick<StorageData, "cloud_sync_enabled" | "cloud_sync_url" | "cloud_sync_token" | "cloud_local_actions">;
+
+	if (!config.cloud_sync_enabled) {
+		return {ok: false, error: "disabled"};
+	}
+
+	const norm = normalizeCloudSyncUrl(config.cloud_sync_url);
+	const token = (config.cloud_sync_token ?? "").trim();
+	if (!norm.ok || !token) {
+		return {ok: false, error: !norm.ok ? norm.error : "missing_token"};
+	}
+
+	const kind: "done" | "pin" = action === "done" || action === "undone" ? "done" : "pin";
+	const key = `${uid}:${kind}`;
+	if (!config.cloud_local_actions?.[key]) {
+		await saveStorageSafe(
+			{
+				cloud_local_actions: {
+					...(config.cloud_local_actions ?? {}),
+					[key]: {uid, kind, action, at: Date.now()},
+				},
+			},
+			"queue_local_action"
+		);
+	}
+
+	const res = await flushPendingLocalActions(norm.url, token);
+	if (res.had404) {
+		// Item is not yet in D1 (e.g., freshly created personal task) — trigger a sync to push it.
+		void TE_cloudSync("storage_change");
+	} else if (!res.ok) {
+		scheduleDeferredCloudSync(60_000);
+	}
+	return {ok: res.ok, error: res.error};
 }
 
 function addUniqueId(list: number[], id: number): boolean {
@@ -341,7 +523,9 @@ async function gatherCloudPayload(): Promise<{
 	};
 
 	const moodleEnabled = Boolean(
-		data.quick_login && (data.enable_login || data.external_enable) && data.moodle_cal_enabled
+		data.moodle_cal_enabled &&
+			((data.quick_login && (data.enable_login || data.external_enable)) ||
+				(data.moodle_cal_prop && data.moodle_cal_prop !== "0"))
 	);
 	let rawMoodleBody: string | null = null;
 	try {
@@ -657,6 +841,7 @@ async function pullDashboardSnapshot(
 			webwork_cal_events: {},
 			user_agenda: {},
 			pinned_assignments: [],
+			cloud_local_actions: {},
 		})) as Pick<
 			StorageData,
 			| "grades"
@@ -666,9 +851,23 @@ async function pullDashboardSnapshot(
 			| "webwork_cal_events"
 			| "user_agenda"
 			| "pinned_assignments"
+			| "cloud_local_actions"
 		>;
 
-		const patch: Partial<StorageData> = {cloud_assignments_cache: cloudAssignments};
+		const localActions = local.cloud_local_actions ?? {};
+		const mergedCloudAssignments = cloudAssignments.map((item) => {
+			if (!item?.uid) return item;
+			const pendingDone = localActions[`${item.uid}:done`];
+			const pendingPin = localActions[`${item.uid}:pin`];
+			if (!pendingDone && !pendingPin) return item;
+			return {
+				...item,
+				...(pendingDone ? {done: pendingDone.action === "done"} : {}),
+				...(pendingPin ? {pinned: pendingPin.action === "pin"} : {}),
+			};
+		});
+
+		const patch: Partial<StorageData> = {cloud_assignments_cache: mergedCloudAssignments};
 
 		// Merge cloud courses into moodle_cal_courses (fill missing or numeric-only names).
 		const nextCourses: Record<string, string> = {...(local.moodle_cal_courses ?? {})};
@@ -710,9 +909,11 @@ async function pullDashboardSnapshot(
 		let uaChanged = false;
 		let pinChanged = false;
 
-		for (const item of cloudAssignments) {
+		for (const item of mergedCloudAssignments) {
 			if (!item || typeof item.eventId !== "number" || Number.isNaN(item.eventId)) continue;
 			const idStr = String(item.eventId);
+			const hasPendingDone = Boolean(localActions[`${item.uid}:done`]);
+			const hasPendingPin = Boolean(localActions[`${item.uid}:pin`]);
 
 			if (item.sys === "ua" && !Object.hasOwn(userAgenda, idStr)) {
 				const dueAt = typeof item.dueAt === "number" && item.dueAt > 0 ? item.dueAt : 0;
@@ -732,7 +933,7 @@ async function pullDashboardSnapshot(
 				uaChanged = true;
 			}
 
-			if (item.done) {
+			if (item.done && !hasPendingDone) {
 				if (item.sys === "moodle" && !moodleFinished.has(item.eventId)) {
 					moodleFinished.add(item.eventId);
 					moodleChanged = true;
@@ -749,7 +950,7 @@ async function pullDashboardSnapshot(
 				}
 			}
 
-			if (item.pinned && !pinned.has(item.eventId)) {
+			if (item.pinned && !hasPendingPin && !pinned.has(item.eventId)) {
 				pinned.add(item.eventId);
 				pinChanged = true;
 			}
@@ -803,11 +1004,14 @@ export async function TE_pullFromCloud(): Promise<CloudSyncStatus> {
 	}
 
 	try {
+		await flushPendingLocalActions(norm.url, token);
 		const pulled = await pullDashboardSnapshot(norm.url, token);
 		if (!pulled.ok) {
 			return {at: pulled.pulledAt, ok: false, error: pulled.error, reason: "pull", counts: null, sources: null};
 		}
-		const status: CloudSyncStatus = {
+		// Do not overwrite cloud_sync_last on read-only pulls so the status indicator honestly
+		// reflects the last full push/two-way sync and pulls never throttle storage_change pushes.
+		return {
 			at: pulled.pulledAt,
 			ok: true,
 			error: null,
@@ -819,8 +1023,6 @@ export async function TE_pullFromCloud(): Promise<CloudSyncStatus> {
 			},
 			sources: config.cloud_sync_last?.sources ?? null,
 		};
-		await saveStorageSafe({cloud_sync_last: status}, "pull_ok");
-		return status;
 	} catch (err) {
 		console.error("TechniOne: cloud pull failed —", err);
 		return {at: Date.now(), ok: false, error: classifyError(err), reason: "pull", counts: null, sources: null};
@@ -873,35 +1075,35 @@ async function runCloudSync(reason: string, allowRemoteCommands = true): Promise
 		config.cloud_sync_last?.at &&
 		Date.now() - config.cloud_sync_last.at < MIN_AUTO_SYNC_INTERVAL_MS
 	) {
-		// Too soon after the previous sync — don't drop a data change, defer it until the spacing allows.
+		// Too soon after the previous sync — defer via a persistent alarm so MV3 idle shutdown cannot drop it.
 		if (reason === "storage_change") {
 			const waitMs = MIN_AUTO_SYNC_INTERVAL_MS - (Date.now() - config.cloud_sync_last.at) + 1_000;
-			if (debounceTimer !== null) clearTimeout(debounceTimer);
-			debounceTimer = setTimeout(() => {
-				debounceTimer = null;
-				void TE_cloudSync("storage_change");
-			}, waitMs);
+			scheduleDeferredCloudSync(waitMs);
 		}
 		return config.cloud_sync_last;
 	}
 
-	if (allowRemoteCommands && config.cloud_sync_lock && Date.now() - config.cloud_sync_lock < STORAGE_LOCK_STALE_MS) {
-		return (
-			config.cloud_sync_last ?? {
-				at: Date.now(),
-				ok: false,
-				error: "locked",
-				reason,
-				counts: null,
-				sources: null,
-			}
-		);
+	if (
+		allowRemoteCommands &&
+		!isManual &&
+		config.cloud_sync_lock &&
+		Date.now() - config.cloud_sync_lock < STORAGE_LOCK_STALE_MS
+	) {
+		return {
+			at: Date.now(),
+			ok: false,
+			error: "locked",
+			reason,
+			counts: null,
+			sources: null,
+		};
 	}
 
 	if (debounceTimer !== null) {
 		clearTimeout(debounceTimer);
 		debounceTimer = null;
 	}
+	clearDeferredCloudSyncAlarm();
 
 	if (allowRemoteCommands) {
 		await saveStorageSafe({cloud_sync_lock: Date.now()}, "lock_acquire");
@@ -909,12 +1111,17 @@ async function runCloudSync(reason: string, allowRemoteCommands = true): Promise
 	let gatheredSources: CloudSyncSources | null = null;
 
 	try {
-		// Two-way sync: pull existing cloud assignments/courses/grades/ua before pushing local updates.
+		// Flush any pending local done/undone/pin/unpin toggles first so they reach D1 immediately
+		// even if external feeds (Moodle/CS/WeBWorK) are slow, stale, or offline.
 		let cloudHadGrades = false;
 		let cloudHadWebwork = false;
 		let cloudHadUa = false;
 		let pullOk = false;
+		let wwStaleForManual = false;
+		let needsWebworkDiscovery = false;
 		if (allowRemoteCommands) {
+			await flushPendingLocalActions(norm.url, token);
+
 			try {
 				const pulled = await pullDashboardSnapshot(norm.url, token);
 				if (pulled.ok) {
@@ -927,8 +1134,8 @@ async function runCloudSync(reason: string, allowRemoteCommands = true): Promise
 				console.warn("TechniOne: pre-sync cloud pull failed —", err);
 			}
 
-			// If Moodle or WeBWorK is enabled locally but not yet discovered (e.g., fresh install or newly saved login),
-			// run local discovery before gathering the sync payload so sources don't stay stuck in `unconfigured`.
+			// Run pre-sync discovery only when Moodle or WeBWorK is completely unconfigured/missing data.
+			// Stale manual WeBWorK refreshes run after POST /api/sync so manual sync never stalls behind LTI scraping.
 			const pre = (await chrome.storage.local.get({
 				quick_login: true,
 				enable_login: false,
@@ -957,9 +1164,13 @@ async function runCloudSync(reason: string, allowRemoteCommands = true): Promise
 			const hasWwData =
 				Object.keys(pre.webwork_cal_courses ?? {}).length > 0 ||
 				Object.keys(pre.webwork_cal_events ?? {}).length > 0;
-			const wwStaleForManual = isManual && Date.now() - (pre.webwork_cal_update ?? 0) > 15 * 60 * 1000;
-			const needsWebworkDiscovery =
-				loginReady && pre.webwork_cal_enabled && (!pre.webwork_cal_update || !hasWwData || wwStaleForManual);
+			wwStaleForManual =
+				isManual &&
+				loginReady &&
+				pre.webwork_cal_enabled &&
+				Date.now() - (pre.webwork_cal_update ?? 0) > 15 * 60 * 1000;
+			needsWebworkDiscovery =
+				loginReady && pre.webwork_cal_enabled && (!pre.webwork_cal_update || !hasWwData);
 
 			if (needsMoodleDiscovery || needsWebworkDiscovery) {
 				suppressStorageUntil = Date.now() + 60_000;
@@ -973,6 +1184,9 @@ async function runCloudSync(reason: string, allowRemoteCommands = true): Promise
 			}
 		}
 
+		const localActionsBeforeGather = (
+			(await chrome.storage.local.get({cloud_local_actions: {}})) as Pick<StorageData, "cloud_local_actions">
+		).cloud_local_actions;
 		const gathered = await gatherCloudPayload();
 		// Never wipe existing cloud WeBWorK or UA assignments with an empty local payload.
 		if (cloudHadWebwork && gathered.sources.webwork.ok && gathered.sources.webwork.count === 0) {
@@ -1069,11 +1283,39 @@ async function runCloudSync(reason: string, allowRemoteCommands = true): Promise
 			return status;
 		}
 
+		// Clear any pending local actions that were faithfully included in this successful /api/sync payload.
+		if (localActionsBeforeGather && Object.keys(localActionsBeforeGather).length > 0) {
+			const syncedUids = new Set<string>();
+			for (const item of gathered.assignments) {
+				if (gathered.sources[item.sys]?.ok) syncedUids.add(item.uid);
+			}
+			const latestActions = (
+				(await chrome.storage.local.get({cloud_local_actions: {}})) as Pick<StorageData, "cloud_local_actions">
+			).cloud_local_actions;
+			const nextActions = {...(latestActions ?? {})};
+			let actionsChanged = false;
+			for (const [key, snap] of Object.entries(localActionsBeforeGather)) {
+				if (!snap || !syncedUids.has(snap.uid)) continue;
+				if (nextActions[key]?.at === snap.at) {
+					delete nextActions[key];
+					actionsChanged = true;
+				}
+			}
+			if (actionsChanged) {
+				await saveStorageSafe({cloud_local_actions: nextActions}, "clear_synced_local_actions");
+			}
+		}
+
 		if (Array.isArray(responseData.pendingActions) && responseData.pendingActions.length > 0) {
 			const ackIds = await applyPendingActions(responseData.pendingActions);
 			if (ackIds.length > 0) {
 				await postCloudJsonBestEffort(`${norm.url}/api/actions/ack`, token, {ids: ackIds}, "cloud sync ack");
 			}
+		}
+
+		// Flush any toggles performed while POST /api/sync was in flight so they overwrite the older snapshot immediately.
+		if (allowRemoteCommands) {
+			await flushPendingLocalActions(norm.url, token);
 		}
 
 		const hasSyncGradesCommand =
@@ -1100,6 +1342,12 @@ async function runCloudSync(reason: string, allowRemoteCommands = true): Promise
 			if (gradesOk) {
 				return await runCloudSync("pwa_request", false);
 			}
+		}
+
+		if (allowRemoteCommands && wwStaleForManual && !needsWebworkDiscovery) {
+			void runScheduledUpdate({forceWebwork: true}).catch((err) => {
+				console.warn("TechniOne: post-sync WeBWorK refresh failed —", err);
+			});
 		}
 
 		return finalStatus;

@@ -17,6 +17,7 @@ import {
 } from "../course_names.js";
 import {decodeLegacyId, getStorage, setStorage} from "./storage.js";
 import {MOODLE_BASE_URL} from "./links.js";
+import {sendBgMessage} from "./messages.js";
 
 export interface SourceFetchResult {
 	sys: HWSystem;
@@ -93,6 +94,7 @@ export async function loadAllAssignments(options: {includeExternalFeeds?: boolea
 		"quick_login",
 		"cloud_sync_enabled",
 		"cloud_assignments_cache",
+		"cloud_local_actions",
 	]);
 
 	const sapNames: Record<string, string> = {};
@@ -246,6 +248,7 @@ export async function loadAllAssignments(options: {includeExternalFeeds?: boolea
 	const moodleDoneSet = new Set<number>(st.moodle_cal_finished ?? []);
 	const csDoneSet = new Set<number>(st.cs_cal_finished ?? []);
 	const pinnedSet = new Set<number>(st.pinned_assignments ?? []);
+	const localActions = st.cloud_local_actions ?? {};
 	const byUid = new Map<string, HWAssignment>();
 	if (st.cloud_sync_enabled) {
 		for (const cached of st.cloud_assignments_cache ?? []) {
@@ -257,10 +260,12 @@ export async function loadAllAssignments(options: {includeExternalFeeds?: boolea
 					: mapped.sys === "cs"
 						? csDoneSet.has(mapped.eventID)
 						: false;
+			const pendingDone = localActions[`${cached.uid}:done`];
+			const pendingPin = localActions[`${cached.uid}:pin`];
 			byUid.set(cached.uid, {
 				...mapped,
-				done: mapped.done || localDone,
-				pinned: mapped.pinned || pinnedSet.has(mapped.eventID),
+				done: pendingDone ? pendingDone.action === "done" : mapped.done || localDone,
+				pinned: pendingPin ? pendingPin.action === "pin" : mapped.pinned || pinnedSet.has(mapped.eventID),
 			});
 		}
 	}
@@ -285,42 +290,68 @@ export async function loadAllAssignments(options: {includeExternalFeeds?: boolea
 
 export async function toggleAssignmentDone(item: HWAssignment): Promise<boolean> {
 	const nextDone = !item.done;
+	const uid = `${item.sys}:${item.eventID}`;
+	const action: CloudPendingActionType = nextDone ? "done" : "undone";
+	const st = await getStorage([
+		"moodle_cal_finished",
+		"cs_cal_finished",
+		"webwork_cal_events",
+		"user_agenda",
+		"cloud_sync_enabled",
+		"cloud_local_actions",
+	]);
+	const patch: Partial<StorageData> = {};
+
 	if (item.sys === "moodle") {
-		const {moodle_cal_finished} = await getStorage(["moodle_cal_finished"]);
-		const set = new Set<number>(moodle_cal_finished ?? []);
+		const set = new Set<number>(st.moodle_cal_finished ?? []);
 		if (nextDone) set.add(item.eventID);
 		else set.delete(item.eventID);
-		await setStorage({moodle_cal_finished: Array.from(set)}, "toggleMoodleDone");
+		patch.moodle_cal_finished = Array.from(set);
 	} else if (item.sys === "cs") {
-		const {cs_cal_finished} = await getStorage(["cs_cal_finished"]);
-		const set = new Set<number>(cs_cal_finished ?? []);
+		const set = new Set<number>(st.cs_cal_finished ?? []);
 		if (nextDone) set.add(item.eventID);
 		else set.delete(item.eventID);
-		await setStorage({cs_cal_finished: Array.from(set)}, "toggleCsDone");
+		patch.cs_cal_finished = Array.from(set);
 	} else if (item.sys === "webwork") {
-		const {webwork_cal_events} = await getStorage(["webwork_cal_events"]);
 		const key = String(item.eventID);
-		const existing = webwork_cal_events[key];
+		const existing = st.webwork_cal_events[key];
 		if (existing) {
-			await setStorage(
-				{webwork_cal_events: {...webwork_cal_events, [key]: {...existing, done: nextDone}}},
-				"toggleWebworkDone"
-			);
+			patch.webwork_cal_events = {...st.webwork_cal_events, [key]: {...existing, done: nextDone}};
 		}
 	} else if (item.sys === "ua") {
-		const {user_agenda} = await getStorage(["user_agenda"]);
 		const key = String(item.eventID);
-		const existing = user_agenda[key];
+		const existing = st.user_agenda[key];
 		if (existing) {
-			await setStorage({user_agenda: {...user_agenda, [key]: {...existing, done: nextDone}}}, "toggleUaDone");
+			patch.user_agenda = {...st.user_agenda, [key]: {...existing, done: nextDone}};
 		}
+	}
+
+	if (st.cloud_sync_enabled) {
+		patch.cloud_local_actions = {
+			...(st.cloud_local_actions ?? {}),
+			[`${uid}:done`]: {uid, kind: "done", action, at: Date.now()},
+		};
+	}
+
+	if (Object.keys(patch).length > 0) {
+		await setStorage(patch, "toggleAssignmentDone");
+	}
+	if (st.cloud_sync_enabled) {
+		void sendBgMessage({mess_t: "TE_cloud_assignment_action", uid, action}).catch(() => {});
 	}
 	return nextDone;
 }
 
 export async function toggleAssignmentPin(item: HWAssignment): Promise<boolean> {
 	const nextPinned = !item.pinned;
-	const {pinned_assignments, user_agenda} = await getStorage(["pinned_assignments", "user_agenda"]);
+	const uid = `${item.sys}:${item.eventID}`;
+	const action: CloudPendingActionType = nextPinned ? "pin" : "unpin";
+	const {pinned_assignments, user_agenda, cloud_sync_enabled, cloud_local_actions} = await getStorage([
+		"pinned_assignments",
+		"user_agenda",
+		"cloud_sync_enabled",
+		"cloud_local_actions",
+	]);
 	const pins = new Set<number>(pinned_assignments ?? []);
 	if (nextPinned) pins.add(item.eventID);
 	else pins.delete(item.eventID);
@@ -332,7 +363,16 @@ export async function toggleAssignmentPin(item: HWAssignment): Promise<boolean> 
 			patch.user_agenda = {...user_agenda, [key]: {...user_agenda[key], pinned: nextPinned}};
 		}
 	}
+	if (cloud_sync_enabled) {
+		patch.cloud_local_actions = {
+			...(cloud_local_actions ?? {}),
+			[`${uid}:pin`]: {uid, kind: "pin", action, at: Date.now()},
+		};
+	}
 	await setStorage(patch, "togglePin");
+	if (cloud_sync_enabled) {
+		void sendBgMessage({mess_t: "TE_cloud_assignment_action", uid, action}).catch(() => {});
+	}
 	return nextPinned;
 }
 

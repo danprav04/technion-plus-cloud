@@ -1,4 +1,4 @@
-import {useCallback, useEffect, useMemo, useState} from "preact/hooks";
+import {useCallback, useEffect, useMemo, useRef, useState} from "preact/hooks";
 import {
 	deletePersonalAssignment,
 	getSystemLabel,
@@ -40,9 +40,12 @@ export function AssignmentsView({
 	const [draftDesc, setDraftDesc] = useState("");
 	const [draftNoEnd, setDraftNoEnd] = useState(true);
 	const [draftDate, setDraftDate] = useState("");
+	const refreshSeqRef = useRef(0);
+	const initialLoadDoneRef = useRef(false);
 
 	const refresh = useCallback(
-		async (triggerBg = false) => {
+		async (triggerBg = false, includeExternalFeeds = true) => {
+			const seq = ++refreshSeqRef.current;
 			setRefreshing(true);
 			try {
 				if (triggerBg) {
@@ -51,25 +54,34 @@ export function AssignmentsView({
 						await sendBgMessage({mess_t: "TE_cloud_sync_now"});
 					}
 				}
-				const res = await loadAllAssignments({includeExternalFeeds: true});
+				const res = await loadAllAssignments({includeExternalFeeds});
+				if (seq !== refreshSeqRef.current) return;
 				setItems(res.assignments);
 				onOpenCountChange(res.assignments.filter((a) => !a.done).length);
 			} finally {
-				setLoading(false);
-				setRefreshing(false);
+				if (seq === refreshSeqRef.current) {
+					setLoading(false);
+					setRefreshing(false);
+				}
 			}
 		},
 		[onOpenCountChange, st.cloud_sync_enabled]
 	);
 
 	useEffect(() => {
-		void refresh(false);
-	}, [refresh, st.filter_toggles, st.cloud_assignments_cache]);
+		initialLoadDoneRef.current = true;
+		void refresh(false, true);
+	}, [refresh, st.filter_toggles]);
+
+	useEffect(() => {
+		if (!initialLoadDoneRef.current) return;
+		void refresh(false, false);
+	}, [refresh, st.cloud_assignments_cache]);
 
 	useEffect(() => {
 		if (!st.cloud_sync_enabled) return;
 		void sendBgMessage<CloudSyncStatus>({mess_t: "TE_cloud_pull_now"}).then((res) => {
-			if (res?.ok) void refresh(false);
+			if (res?.ok) void refresh(false, false);
 		});
 	}, [st.cloud_sync_enabled, refresh]);
 
@@ -130,6 +142,7 @@ export function AssignmentsView({
 	};
 
 	const handleToggleDone = async (item: HWAssignment) => {
+		refreshSeqRef.current++;
 		const next = await toggleAssignmentDone(item);
 		setItems((prev) => {
 			const updated = prev.map((r) =>
@@ -141,6 +154,7 @@ export function AssignmentsView({
 	};
 
 	const handleTogglePin = async (item: HWAssignment) => {
+		refreshSeqRef.current++;
 		const next = await toggleAssignmentPin(item);
 		setItems((prev) =>
 			prev

@@ -1016,7 +1016,7 @@ async function handleCommandsComplete(request: Request, env: Env): Promise<Respo
 
 async function handleAssignmentAction(request: Request, env: Env): Promise<Response> {
 	const rawBody = await readJsonBodyWithLimit(request);
-	const {uid, action} = validateActionPayload(rawBody);
+	const {uid, action, source} = validateActionPayload(rawBody);
 
 	const existing = await env.DB.prepare("SELECT uid FROM assignments WHERE uid = ?").bind(uid).first<{uid: string}>();
 	if (!existing) {
@@ -1028,23 +1028,33 @@ async function handleAssignmentAction(request: Request, env: Env): Promise<Respo
 	const updateCol = kind === "done" ? "done" : "pinned";
 	const updateVal = action === "done" || action === "pin" ? 1 : 0;
 
-	const results = await env.DB.batch([
+	const stmts: D1PreparedStatement[] = [
 		env.DB.prepare(`UPDATE assignments SET ${updateCol} = ?, updated_at = ? WHERE uid = ?`).bind(updateVal, now, uid),
 		env.DB.prepare("DELETE FROM pending_actions WHERE uid = ? AND kind = ?").bind(uid, kind),
-		env.DB.prepare("INSERT INTO pending_actions (uid, kind, action, created_at) VALUES (?, ?, ?, ?)").bind(
-			uid,
-			kind,
-			action,
-			now
-		),
+	];
+	if (source !== "extension") {
+		stmts.push(
+			env.DB.prepare("INSERT INTO pending_actions (uid, kind, action, created_at) VALUES (?, ?, ?, ?)").bind(
+				uid,
+				kind,
+				action,
+				now
+			)
+		);
+	}
+	const selectIdx = stmts.length;
+	stmts.push(
 		env.DB.prepare(
 			"SELECT uid, sys, event_id, title, description, course, course_num, due_at, done, pinned, url, first_seen, updated_at FROM assignments WHERE uid = ?"
-		).bind(uid),
-	]);
+		).bind(uid)
+	);
 
-	const updatedRow = results[3].results?.[0] as AssignmentRow | undefined;
+	const results = await env.DB.batch(stmts);
+	const updatedRow = results[selectIdx].results?.[0] as AssignmentRow | undefined;
 	if (!updatedRow) {
-		await env.DB.prepare("DELETE FROM pending_actions WHERE uid = ? AND kind = ?").bind(uid, kind).run();
+		if (source !== "extension") {
+			await env.DB.prepare("DELETE FROM pending_actions WHERE uid = ? AND kind = ?").bind(uid, kind).run();
+		}
 		return errorResponse("assignment not found", 404);
 	}
 

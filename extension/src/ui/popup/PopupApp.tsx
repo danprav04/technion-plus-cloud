@@ -1,10 +1,16 @@
-import {useCallback, useEffect, useMemo, useState} from "preact/hooks";
+import {useCallback, useEffect, useMemo, useRef, useState} from "preact/hooks";
 import {getSystemLabel, loadAllAssignments, toggleAssignmentDone} from "../../js/core/assignments.js";
 import {openHub} from "../../js/core/hub_nav.js";
 import {normalizeCloudSyncUrl, QUICK_JUMP_LINKS} from "../../js/core/links.js";
 import {sendBgMessage} from "../../js/core/messages.js";
 import {setStorage, useStorage} from "../../js/core/storage.js";
-import {formatDueCountdown, formatRelativeTime, resetBadge} from "../../js/utils.js";
+import {
+	formatDueCountdown,
+	formatRelativeTime,
+	getFailedCloudSources,
+	resetBadge,
+	translateCloudError,
+} from "../../js/utils.js";
 import {BrandMark} from "../components/BrandMark";
 import {Icon} from "../components/Icons";
 import {Switch} from "../components/Switch";
@@ -30,6 +36,8 @@ export function PopupApp() {
 	const [loadingTasks, setLoadingTasks] = useState(true);
 	const [syncing, setSyncing] = useState(false);
 	const [busError, setBusError] = useState(false);
+	const refreshSeqRef = useRef(0);
+	const initialLoadDoneRef = useRef(false);
 
 	useEffect(() => {
 		void (async () => {
@@ -40,19 +48,27 @@ export function PopupApp() {
 	}, []);
 
 	const refreshAssignments = useCallback(async (includeFeeds = true) => {
+		const seq = ++refreshSeqRef.current;
 		const res = await loadAllAssignments({includeExternalFeeds: includeFeeds});
+		if (seq !== refreshSeqRef.current) return;
 		setAssignments(res.assignments);
 		setLoadingTasks(false);
 	}, []);
 
 	useEffect(() => {
+		if (initialLoadDoneRef.current) {
+			void refreshAssignments(false);
+			return;
+		}
+		initialLoadDoneRef.current = true;
 		let cancelled = false;
+		const seq = ++refreshSeqRef.current;
 		setLoadingTasks(true);
 		void (async () => {
 			const local = await loadAllAssignments({includeExternalFeeds: false});
-			if (!cancelled) setAssignments(local.assignments);
+			if (!cancelled && seq === refreshSeqRef.current) setAssignments(local.assignments);
 			const full = await loadAllAssignments({includeExternalFeeds: true});
-			if (!cancelled) {
+			if (!cancelled && seq === refreshSeqRef.current) {
 				setAssignments(full.assignments);
 				setLoadingTasks(false);
 			}
@@ -60,7 +76,7 @@ export function PopupApp() {
 		return () => {
 			cancelled = true;
 		};
-	}, [st.cloud_assignments_cache]);
+	}, [st.cloud_assignments_cache, refreshAssignments]);
 
 	// Automatically pull fresh state from TechniOne Cloud whenever the popup opens.
 	useEffect(() => {
@@ -76,11 +92,24 @@ export function PopupApp() {
 	}, [st.cloud_sync_url]);
 
 	const cloudStatus = useMemo(() => {
-		if (!st.cloud_sync_enabled) return {dot: "", label: "מקומי"};
+		if (!st.cloud_sync_enabled) return {dot: "", label: "מקומי", title: "סנכרון ענן כבוי"};
 		const last = st.cloud_sync_last;
-		if (!last) return {dot: "dot-warn", label: "ממתין"};
-		if (last.ok) return {dot: "dot-ok", label: formatRelativeTime(last.at)};
-		return {dot: "dot-err", label: "שגיאה"};
+		if (!last) return {dot: "dot-warn", label: "ממתין", title: "טרם בוצע סנכרון מלא"};
+		if (!last.ok) {
+			return {dot: "dot-err", label: "שגיאה", title: translateCloudError(last.error)};
+		}
+		const failedSources = getFailedCloudSources(last.sources);
+		if (failedSources.length > 0) {
+			const details = failedSources
+				.map((s) => `${getSystemLabel(s.sys)}: ${translateCloudError(s.error)}`)
+				.join(" · ");
+			return {
+				dot: "dot-warn",
+				label: `${formatRelativeTime(last.at)} (חלקי)`,
+				title: `שגיאה בחלק מהמקורות — ${details}`,
+			};
+		}
+		return {dot: "dot-ok", label: formatRelativeTime(last.at), title: "הסנכרון האחרון הושלם"};
 	}, [st.cloud_sync_enabled, st.cloud_sync_last]);
 
 	const topUpcoming = useMemo(() => assignments.filter((a) => !a.done).slice(0, 4), [assignments]);
@@ -99,6 +128,7 @@ export function PopupApp() {
 	}, [st.custom_name, st.custom_link]);
 
 	const handleToggleDone = async (item: HWAssignment) => {
+		refreshSeqRef.current++;
 		setAssignments((prev) =>
 			prev.map((row) => (row.sys === item.sys && row.eventID === item.eventID ? {...row, done: !row.done} : row))
 		);
@@ -110,7 +140,7 @@ export function PopupApp() {
 		setSyncing(true);
 		try {
 			await sendBgMessage<CloudSyncStatus>({mess_t: "TE_cloud_sync_now"});
-			await refreshAssignments(true);
+			await refreshAssignments(false);
 		} finally {
 			setSyncing(false);
 		}
@@ -335,7 +365,7 @@ export function PopupApp() {
 			</div>
 
 			<footer class="popup-footer">
-				<span style={{display: "inline-flex", alignItems: "center", gap: "5px"}}>
+				<span style={{display: "inline-flex", alignItems: "center", gap: "5px"}} title={cloudStatus.title}>
 					<span class={`dot ${cloudStatus.dot}`} />
 					<span>ענן: {cloudStatus.label}</span>
 				</span>

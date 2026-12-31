@@ -1,7 +1,7 @@
 import {useCallback, useEffect, useState} from "preact/hooks";
 import {normalizeCloudSyncUrl} from "../../js/cloud_sync.js";
 import {setStorage, useStorage} from "../../js/core/storage.js";
-import {formatRelativeTime} from "../../js/utils.js";
+import {formatRelativeTime, getFailedCloudSources} from "../../js/utils.js";
 import {BrandMark} from "../components/BrandMark";
 import {Icon} from "../components/Icons";
 import {ToastRegion, type ToastMessage} from "../components/Toast";
@@ -76,7 +76,12 @@ export function HubApp() {
 	const cloudBadge = (() => {
 		if (!st.cloud_sync_enabled) return {dot: "", label: "מצב מקומי"};
 		if (!st.cloud_sync_last) return {dot: "dot-warn", label: "ממתין לסנכרון"};
-		if (st.cloud_sync_last.ok) return {dot: "dot-ok", label: `סונכרן ${formatRelativeTime(st.cloud_sync_last.at)}`};
+		if (st.cloud_sync_last.ok) {
+			if (getFailedCloudSources(st.cloud_sync_last.sources).length > 0) {
+				return {dot: "dot-warn", label: `סונכרן חלקית ${formatRelativeTime(st.cloud_sync_last.at)}`};
+			}
+			return {dot: "dot-ok", label: `סונכרן ${formatRelativeTime(st.cloud_sync_last.at)}`};
+		}
 		return {dot: "dot-err", label: "שגיאת סנכרון"};
 	})();
 
